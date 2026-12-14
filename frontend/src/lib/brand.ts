@@ -1,8 +1,9 @@
 /**
- * The name and the logo of the installation, where nexdeck's own would stand.
+ * The name and the logo of the installation, where the default mark would stand.
  *
  * Read once at the start, signed in or not: the sign-in page and the browser
- * tab need them before anybody signs in. Empty means nexdeck, as always.
+ * tab need them before anybody signs in. Empty means homelab ops, the fork's
+ * default name, while an installation may still choose its own.
  */
 import { useEffect } from 'react'
 import { create } from 'zustand'
@@ -12,7 +13,7 @@ import type { Appearance } from './appearance'
 
 export interface Brand {
   name: string
-  /** Addresses, each with the logo's stamp in it; null where nexdeck's own mark stays. */
+  /** Addresses, each with the logo's stamp in it; null where the default mark stays. */
   logo: string | null
   favicon: string | null
   app_icons: Record<'192' | '512', string> | null
@@ -25,9 +26,9 @@ export const NO_BRAND: Brand = { name: '', logo: null, favicon: null, app_icons:
 
 export const useBrand = create<Brand>(() => NO_BRAND)
 
-/** The name the installation goes by: its own, else nexdeck. */
+/** The name the installation goes by: its own, else homelab ops. */
 export function shownName(brand: Brand): string {
-  return brand.name || 'nexdeck'
+  return brand.name || 'homelab ops'
 }
 
 /** What the browser tab says, with the board in front when the operator wants it there. */
@@ -42,7 +43,7 @@ function relink(rel: string, href: string | null): void {
   if (!link) return
   if (!link.dataset.built) link.dataset.built = link.getAttribute('href') ?? ''
   link.setAttribute('href', href ? serverUrl(href) : link.dataset.built)
-  // nexdeck's own mark is an SVG; a logo can be a PNG or a WebP as well.
+  // The default mark is an SVG; a logo can be a PNG or a WebP as well.
   if (rel === 'icon') {
     if (href) link.removeAttribute('type')
     else link.setAttribute('type', 'image/svg+xml')
@@ -54,7 +55,7 @@ export function applyBrand(brand: Brand): void {
   useBrand.setState(brand, true)
   relink('icon', brand.favicon)
   relink('apple-touch-icon', brand.app_icons?.['512'] ?? null)
-  // The name a browser offers nexdeck under as a search engine (``/opensearch.xml`` says the same).
+  // The name a browser offers the installation under as a search engine (``/opensearch.xml`` says the same).
   document.head.querySelector('link[rel="search"]')?.setAttribute('title', shownName(brand))
   document.title = tabTitle(brand)
 }
@@ -63,7 +64,7 @@ export async function loadBrand(): Promise<void> {
   try {
     applyBrand({ ...NO_BRAND, ...(await get<Brand>('/brand')) })
   } catch {
-    // Without an answer it is nexdeck, as it always was.
+    // Without an answer, keep the product's default name.
   }
 }
 

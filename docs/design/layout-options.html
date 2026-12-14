@@ -1,0 +1,790 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Homelab Ops - Overview options</title>
+  <style>
+    :root {
+      --bg: #0a0f14;
+      --surface: #111920;
+      --surface-2: #17222b;
+      --surface-3: #1c2a34;
+      --text: #e6edf2;
+      --muted: #9caab5;
+      --faint: #8fa0ab;
+      --line: #293944;
+      --accent: #52c3c7;
+      --accent-ink: #071a1c;
+      --ok: #68d39d;
+      --warn: #efbd63;
+      --bad: #f08088;
+      --radius: 11px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Geist, "Segoe UI", Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    button:disabled { cursor: not-allowed; opacity: .5; }
+    [hidden] { display: none !important; }
+    .mono, .number, td.num { font-family: "JetBrains Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .review-bar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      min-height: 64px;
+      padding: 10px 20px;
+      border-bottom: 1px solid var(--line);
+      background: #0e161d;
+    }
+    .review-title { flex: 0 0 auto; }
+    .review-title strong { display: block; font-size: 14px; }
+    .review-title span { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .variant-switch { display: flex; gap: 6px; }
+    .variant-button {
+      min-height: 40px;
+      padding: 8px 13px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--muted);
+      font-weight: 700;
+    }
+    .variant-button.active { border-color: var(--accent); background: var(--surface-3); color: var(--accent); }
+    .variant-note { margin-left: auto; max-width: 430px; color: var(--muted); font-size: 12px; text-align: right; }
+    .sample-note {
+      padding: 7px 20px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 11px;
+      text-align: center;
+      letter-spacing: .025em;
+    }
+    .stage { width: min(1500px, 100%); margin: 0 auto; padding: 22px; }
+    .app-shell { border: 1px solid var(--line); border-radius: 14px; background: var(--bg); overflow: hidden; }
+    .app-topbar {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      min-height: 62px;
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .brand { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; }
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      display: grid;
+      place-items: center;
+      border-radius: 8px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 800;
+    }
+    .brand-name { font-size: 14px; font-weight: 800; }
+    .app-nav { display: flex; gap: 3px; min-width: 0; }
+    .app-nav button {
+      min-height: 38px;
+      padding: 7px 10px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    .app-nav button:hover { background: var(--surface-2); color: var(--text); }
+    .app-nav button.active { background: var(--surface-3); color: var(--text); }
+    .app-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+    .button {
+      min-height: 38px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 11px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: var(--surface);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 650;
+    }
+    .button:hover { background: var(--surface-2); }
+    .button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+    .button.link { border-color: transparent; background: transparent; color: var(--accent); }
+    .app-main { min-height: 650px; padding: 20px; }
+    .page-heading { display: flex; align-items: flex-end; gap: 14px; margin-bottom: 17px; }
+    h1 { margin: 0; font-size: 24px; line-height: 1.2; letter-spacing: -.035em; }
+    .page-heading p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .page-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+    .freshness { color: var(--muted); font-size: 11px; }
+    .freshness strong { color: var(--ok); }
+    .panel { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+    .panel-head { display: flex; align-items: center; gap: 10px; padding: 14px 15px; border-bottom: 1px solid var(--line); }
+    .panel-head h2 { margin: 0; font-size: 13px; font-weight: 750; }
+    .panel-head p { margin: 2px 0 0; color: var(--muted); font-size: 11px; }
+    .panel-head .right { margin-left: auto; color: var(--muted); font-size: 11px; }
+    .panel-body { padding: 15px; }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+    .status.ok { color: var(--ok); }
+    .status.warn { color: var(--warn); }
+    .status.bad { color: var(--bad); }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      min-height: 23px;
+      padding: 2px 7px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .tag.ok { color: var(--ok); }
+    .tag.warn { color: var(--warn); }
+    .tag.bad { color: var(--bad); }
+    .attention-banner {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-height: 48px;
+      margin-bottom: 14px;
+      padding: 10px 13px;
+      border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line));
+      border-radius: 9px;
+      background: color-mix(in srgb, var(--bad) 7%, var(--surface));
+      color: var(--text);
+      text-align: left;
+    }
+    .attention-banner strong { font-size: 12px; }
+    .attention-banner span { color: var(--muted); font-size: 12px; }
+    .attention-banner .right { margin-left: auto; color: var(--bad); font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .chart { width: 100%; height: 118px; display: block; }
+    .chart .grid { stroke: var(--line); stroke-width: 1; }
+    .chart .area { fill: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .chart .line { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+    .chart .line.secondary { stroke: var(--faint); stroke-width: 1.5; }
+    .chart-legend { display: flex; gap: 16px; color: var(--muted); font-size: 11px; }
+    .chart-legend strong { color: var(--text); }
+    .swatch { display: inline-block; width: 12px; height: 2px; margin-right: 5px; background: var(--accent); vertical-align: 3px; }
+    .swatch.secondary { background: var(--faint); }
+    .bar-row { display: grid; grid-template-columns: minmax(85px, 1fr) auto; gap: 6px 12px; align-items: center; margin-top: 13px; }
+    .bar-label { color: var(--muted); font-size: 12px; }
+    .bar-value { font-family: "JetBrains Mono", monospace; font-size: 12px; }
+    .track { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+    .fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+    .fill.warn { background: var(--warn); }
+    .fill.bad { background: var(--bad); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th { padding: 10px 8px; border-bottom: 1px solid var(--line); color: var(--faint); font-size: 11px; text-align: left; text-transform: uppercase; letter-spacing: .045em; }
+    td { padding: 11px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    tr:last-child td { border-bottom: 0; }
+    td.num { text-align: right; }
+    .muted { color: var(--muted); }
+    .small { font-size: 11px; }
+    .number { font-weight: 750; letter-spacing: -.035em; }
+
+    /* Option A: one consolidated system list, one chart, one alert queue. */
+    .focus-layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(320px, .75fr); gap: 14px; }
+    .focus-side { display: grid; gap: 14px; align-content: start; }
+    .health-list { padding: 0 15px; }
+    .health-row {
+      display: grid;
+      grid-template-columns: minmax(120px, 1fr) 105px minmax(135px, .8fr) minmax(125px, .8fr);
+      gap: 12px;
+      align-items: center;
+      min-height: 57px;
+      border-bottom: 1px solid var(--line);
+    }
+    .health-row:last-child { border-bottom: 0; }
+    .health-name { font-size: 13px; font-weight: 700; }
+    .health-name small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 400; }
+    .health-primary { font-family: "JetBrains Mono", monospace; font-size: 12px; }
+    .health-secondary { color: var(--muted); font-size: 11px; }
+    .network-kpis { display: flex; gap: 30px; margin-bottom: 5px; }
+    .network-kpis .number { display: block; font-size: 24px; }
+    .network-kpis small { color: var(--muted); font-size: 11px; }
+    .alert-list { padding: 0 15px; }
+    .alert-row { padding: 12px 0; border-bottom: 1px solid var(--line); }
+    .alert-row:last-child { border-bottom: 0; }
+    .alert-line { display: flex; align-items: center; gap: 8px; }
+    .alert-line strong { font-size: 12px; }
+    .alert-line time { margin-left: auto; color: var(--faint); font-size: 11px; }
+    .alert-row p { margin: 5px 0 0; color: var(--muted); font-size: 11px; }
+    .stat-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      margin-top: 14px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+    }
+    .stat-cell { padding: 13px 15px; border-right: 1px solid var(--line); }
+    .stat-cell:last-child { border-right: 0; }
+    .stat-cell small { display: block; color: var(--muted); font-size: 11px; }
+    .stat-cell strong { display: block; margin-top: 4px; font-family: "JetBrains Mono", monospace; font-size: 18px; }
+
+    /* Option B: one KPI band and three deliberately different widgets. */
+    .signal-summary { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+    .signal-summary .big { font-size: 32px; font-weight: 800; letter-spacing: -.055em; }
+    .signal-summary .copy { color: var(--muted); font-size: 12px; }
+    .signal-summary .status { margin-left: auto; }
+    .kpi-band { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-bottom: 14px; border-block: 1px solid var(--line); }
+    .kpi { padding: 15px 18px; border-right: 1px solid var(--line); }
+    .kpi:last-child { border-right: 0; }
+    .kpi small { display: block; color: var(--muted); font-size: 11px; }
+    .kpi .number { display: inline-block; margin-top: 4px; font-size: 25px; }
+    .kpi .change { margin-left: 7px; color: var(--muted); font-size: 11px; }
+    .signal-grid { display: grid; grid-template-columns: minmax(250px, .85fr) minmax(360px, 1.35fr) minmax(250px, .8fr); gap: 14px; align-items: start; }
+    .signal-grid .panel-body { padding: 14px 15px; }
+    .now-critical { padding: 12px; border-left: 3px solid var(--bad); background: color-mix(in srgb, var(--bad) 7%, var(--surface)); }
+    .now-critical strong { font-size: 13px; }
+    .now-critical p { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+    .timeline { padding: 0 15px 10px; }
+    .timeline-item { position: relative; padding: 11px 0 11px 17px; border-left: 1px solid var(--line); }
+    .timeline-item::before { content: ""; position: absolute; left: -4px; top: 18px; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+    .timeline-item.bad::before { background: var(--bad); }
+    .timeline-item.warn::before { background: var(--warn); }
+    .timeline-item strong { display: block; font-size: 12px; }
+    .timeline-item span { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
+    .talker-list { margin-top: 8px; }
+    .talker { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 11px; }
+    .talker:last-child { border-bottom: 0; }
+    .talker span { color: var(--muted); }
+    .talker strong { margin-left: auto; font-family: "JetBrains Mono", monospace; }
+    .camera-spotlight {
+      min-height: 160px;
+      display: flex;
+      align-items: flex-end;
+      padding: 13px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #121d25;
+    }
+    .camera-spotlight strong { display: block; font-size: 12px; }
+    .camera-spotlight span { display: block; margin-top: 3px; color: #a6b5bf; font-size: 11px; }
+    .service-ribbon { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+    .service-ribbon .status { font-size: 11px; }
+
+    /* Option C: infrastructure relationships are the overview. */
+    .map-layout { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(300px, .65fr); gap: 14px; }
+    .map-side { display: grid; gap: 14px; align-content: start; }
+    .topology { padding: 24px 18px 19px; }
+    .tree-level { display: flex; justify-content: center; gap: 18px; }
+    .tree-level.spread { justify-content: space-around; }
+    .node {
+      width: 180px;
+      min-height: 76px;
+      padding: 11px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--surface-2);
+      color: var(--text);
+      text-align: left;
+    }
+    button.node:hover { border-color: var(--accent); }
+    .node-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .node strong { font-size: 12px; }
+    .node small { display: block; margin-top: 6px; color: var(--muted); font-size: 11px; }
+    .node.bad { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); }
+    .node.warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+    .connector { width: 1px; height: 22px; margin: 0 auto; background: var(--line); }
+    .branches { position: relative; height: 22px; margin: 0 12%; border-top: 1px solid var(--line); }
+    .branches::before, .branches::after { content: ""; position: absolute; top: 0; width: 1px; height: 22px; background: var(--line); }
+    .branches::before { left: 0; }
+    .branches::after { right: 0; }
+    .branches .mid { position: absolute; left: 50%; top: 0; width: 1px; height: 22px; background: var(--line); }
+    .map-caption { display: flex; justify-content: space-between; gap: 12px; margin-top: 18px; color: var(--muted); font-size: 11px; }
+    .map-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 14px; }
+    .map-kpi { padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
+    .map-kpi small { display: block; color: var(--muted); font-size: 11px; }
+    .map-kpi strong { display: block; margin-top: 4px; font-family: "JetBrains Mono", monospace; font-size: 18px; }
+
+    /* Shared detail pages: density is acceptable once the user opens a tab. */
+    .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .detail-grid.wide-left { grid-template-columns: 1.35fr .65fr; }
+    .detail-grid .full { grid-column: 1 / -1; }
+    .entity-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+    .entity { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
+    .entity small { display: block; color: var(--muted); font-size: 11px; }
+    .entity strong { display: block; margin-top: 4px; font-family: "JetBrains Mono", monospace; font-size: 16px; }
+    .camera-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .camera-grid .camera-spotlight { min-height: 190px; }
+    .filters { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 13px; }
+    .filter { min-height: 36px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--muted); font-size: 11px; }
+    .filter.active { border-color: var(--accent); color: var(--accent); }
+
+    .settings-body { padding: 16px; }
+    .settings-section + .settings-section { margin-top: 20px; }
+    .settings-section h3 { margin: 0 0 5px; font-size: 13px; }
+    .settings-section > p { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+    .layout-choices { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+    .layout-choice { position: relative; display: block; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); cursor: pointer; }
+    .layout-choice:has(input:checked) { border-color: var(--accent); }
+    .layout-choice input { width: 16px; height: 16px; margin: 0 6px 0 0; accent-color: var(--accent); vertical-align: -2px; }
+    .layout-choice strong { font-size: 12px; }
+    .layout-choice span { display: block; margin: 6px 0 0 23px; color: var(--muted); font-size: 11px; }
+    .page-list { display: grid; gap: 7px; }
+    .page-row {
+      display: grid;
+      grid-template-columns: 18px minmax(140px, 1fr) auto auto auto;
+      gap: 10px;
+      align-items: center;
+      min-height: 58px;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface-2);
+    }
+    .page-row.dragging { opacity: .45; }
+    .page-grip { color: var(--faint); font-family: monospace; font-size: 16px; letter-spacing: -3px; cursor: grab; }
+    .page-name strong { display: block; font-size: 12px; }
+    .page-name small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .page-check { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .page-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+    .order-buttons { display: flex; gap: 5px; }
+    .order-buttons .button { min-height: 32px; padding: 5px 8px; font-size: 11px; }
+    .settings-footer { display: flex; justify-content: space-between; gap: 9px; padding: 14px 16px; border-top: 1px solid var(--line); }
+
+    dialog { width: min(780px, calc(100vw - 28px)); max-height: calc(100dvh - 40px); padding: 0; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); color: var(--text); }
+    dialog::backdrop { background: rgb(2 6 9 / .7); }
+    .dialog-head { display: flex; align-items: flex-start; gap: 12px; padding: 17px; border-bottom: 1px solid var(--line); }
+    .dialog-head h2 { margin: 0; font-size: 18px; }
+    .dialog-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .dialog-head .button { margin-left: auto; }
+    .widget-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 16px; }
+    .widget-type { padding: 13px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-2); }
+    .widget-type h3 { margin: 0; font-size: 13px; }
+    .widget-type p { margin: 6px 0 9px; color: var(--muted); font-size: 12px; }
+    .widget-type .tag { margin-right: 5px; }
+    .toast { position: fixed; right: 18px; bottom: 18px; z-index: 50; max-width: min(400px, calc(100vw - 36px)); padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-3); color: var(--text); font-size: 12px; }
+
+    @media (max-width: 1200px) {
+      .review-bar { flex-wrap: wrap; gap: 8px 14px; }
+      .variant-note { width: 100%; max-width: none; margin-left: 0; text-align: left; }
+      .app-topbar { flex-wrap: wrap; gap: 8px 14px; }
+      .app-nav { order: 3; width: 100%; overflow-x: auto; }
+      .signal-grid { grid-template-columns: 1fr 1fr; }
+      .signal-grid .camera-panel { grid-column: 1 / -1; }
+      .focus-layout, .map-layout { grid-template-columns: 1fr; }
+      .focus-side { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 760px) {
+      .review-bar { position: relative; padding: 12px; }
+      .review-title { width: 100%; }
+      .variant-switch { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
+      .variant-button { padding-inline: 6px; font-size: 11px; }
+      .variant-note { font-size: 11px; }
+      .sample-note { padding-inline: 12px; }
+      .stage { padding: 10px; }
+      .app-topbar { padding: 10px 12px; }
+      .app-actions { margin-left: auto; }
+      .app-actions .freshness { display: none; }
+      .app-nav { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; overflow: visible; }
+      .app-nav button { min-height: 44px; padding-inline: 3px; font-size: 11px; }
+      .app-main { min-height: 0; padding: 14px 12px; }
+      .page-heading { align-items: flex-start; flex-wrap: wrap; }
+      .page-actions { width: 100%; margin-left: 0; }
+      .button, .filter { min-height: 44px; }
+      .attention-banner { align-items: flex-start; flex-wrap: wrap; }
+      .attention-banner .right { width: 100%; margin-left: 0; }
+      .focus-layout, .focus-side, .signal-grid, .map-layout, .detail-grid, .detail-grid.wide-left { grid-template-columns: 1fr; }
+      .signal-grid .camera-panel, .detail-grid .full { grid-column: auto; }
+      .health-row { grid-template-columns: minmax(100px, 1fr) auto; gap: 5px 10px; padding: 10px 0; }
+      .health-primary, .health-secondary { grid-column: 1 / -1; }
+      .health-secondary { margin-top: -5px; }
+      .stat-strip, .kpi-band { grid-template-columns: 1fr 1fr; }
+      .stat-cell:nth-child(2), .kpi:nth-child(2) { border-right: 0; }
+      .stat-cell:nth-child(-n+2), .kpi:nth-child(-n+2) { border-bottom: 1px solid var(--line); }
+      .network-kpis { gap: 20px; }
+      .signal-summary { align-items: flex-start; flex-wrap: wrap; }
+      .signal-summary .status { margin-left: 0; }
+      .tree-level.spread { gap: 7px; }
+      .node { width: 31%; min-height: 92px; padding: 9px; }
+      .node-top { align-items: flex-start; flex-direction: column; gap: 4px; }
+      .node .status { font-size: 10px; }
+      .branches { margin-inline: 15%; }
+      .map-kpis { grid-template-columns: 1fr; }
+      .entity-grid { grid-template-columns: 1fr 1fr; }
+      .camera-grid { grid-template-columns: 1fr; }
+      .widget-grid { grid-template-columns: 1fr; }
+      .layout-choices { grid-template-columns: 1fr; }
+      .page-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+      .page-grip { display: none; }
+      .page-row .landing-check { grid-column: 1; }
+      .page-row .order-buttons { grid-column: 2; grid-row: 2; }
+      .page-row .visibility-check { grid-column: 2; grid-row: 1; }
+      .order-buttons .button { min-width: 48px; min-height: 44px; }
+      .page-check { min-height: 44px; }
+      .settings-footer .button { flex: 1; }
+      .desktop-only { display: none !important; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="review-bar">
+    <div class="review-title"><strong>Choose an Overview direction</strong><span>Details move into working pages in all three options</span></div>
+    <div class="variant-switch" role="group" aria-label="Design option">
+      <button class="variant-button" type="button" data-variant="focus">A - Focus</button>
+      <button class="variant-button active" type="button" data-variant="signal">B - Signal</button>
+      <button class="variant-button" type="button" data-variant="topology">C - Map</button>
+    </div>
+    <div class="variant-note" id="variant-note">Default choice. Four KPIs, an activity timeline, a traffic chart and one camera spotlight.</div>
+  </header>
+  <div class="sample-note">STATIC DESIGN OPTIONS - SAMPLE DATA ONLY - WIDGET EDITING REMAINS AVAILABLE</div>
+
+  <main class="stage">
+    <div class="app-shell">
+      <header class="app-topbar">
+        <div class="brand"><div class="brand-mark">H/</div><div class="brand-name">homelab ops</div></div>
+        <nav class="app-nav" aria-label="Dashboard pages">
+          <button class="active" type="button" data-page="overview">Overview</button>
+          <button type="button" data-page="compute">Compute</button>
+          <button type="button" data-page="services">Services</button>
+          <button type="button" data-page="storage">Storage</button>
+          <button type="button" data-page="network">Network</button>
+          <button type="button" data-page="cameras">Cameras</button>
+          <button type="button" data-page="alerts">Alerts <span class="tag bad">3</span></button>
+        </nav>
+        <div class="app-actions"><span class="freshness"><strong>Live</strong> 8s ago</span><button class="button" type="button" id="open-settings">Pages</button><button class="button" type="button" id="open-widgets">Widgets</button></div>
+      </header>
+      <div class="app-main" id="app-main"></div>
+    </div>
+  </main>
+
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-head"><div><h2 id="settings-title">Pages and Overview layout</h2><p>Per-user navigation preferences. At least one content page stays visible.</p></div><button class="button" type="button" id="close-settings">Close</button></div>
+    <div class="settings-body">
+      <section class="settings-section"><h3>Overview layout</h3><p>Option B is the default. Switching layouts never loses widget preferences.</p><div class="layout-choices">
+        <label class="layout-choice"><input type="radio" name="overview-layout" value="focus"><strong>A - Focus</strong><span>One system list, one chart and one alert queue.</span></label>
+        <label class="layout-choice"><input type="radio" name="overview-layout" value="signal"><strong>B - Signal</strong><span>KPI band, activity timeline, traffic and camera spotlight.</span></label>
+        <label class="layout-choice"><input type="radio" name="overview-layout" value="topology"><strong>C - Map</strong><span>Live infrastructure dependencies and exceptions.</span></label>
+      </div></section>
+      <section class="settings-section"><h3>Page visibility and order</h3><p>Use Up and Down on touch devices, or drag rows on desktop. Landing chooses the page shown after login. Hidden pages remain reachable from relevant links.</p><div class="page-list" id="page-list"></div></section>
+    </div>
+    <div class="settings-footer"><button class="button" type="button" id="reset-pages">Reset defaults</button><button class="button primary" type="button" id="done-settings">Done</button></div>
+  </dialog>
+
+  <dialog id="widget-dialog" aria-labelledby="widget-title">
+    <div class="dialog-head"><div><h2 id="widget-title">Widget library</h2><p>Different questions need different presentations, not another identical card.</p></div><button class="button" type="button" id="close-widgets">Close</button></div>
+    <div class="widget-grid">
+      <section class="widget-type"><h3>System health list</h3><p>Many systems in one compact table. Best for the default Overview.</p><span class="tag">Overview</span><span class="tag ok">Low clutter</span></section>
+      <section class="widget-type"><h3>KPI band</h3><p>Four to six important numbers with optional sparklines and no surrounding card.</p><span class="tag">Overview</span><span class="tag">24h trend</span></section>
+      <section class="widget-type"><h3>Traffic and history chart</h3><p>Live throughput with 24-hour, 7-day and 30-day ranges.</p><span class="tag">Overview</span><span class="tag">Network</span></section>
+      <section class="widget-type"><h3>Capacity bars</h3><p>Array, pool, datastore and recording usage with thresholds.</p><span class="tag">Overview</span><span class="tag">Storage</span></section>
+      <section class="widget-type"><h3>Alert queue and timeline</h3><p>Active issues, acknowledgement, recovery and recent audited activity.</p><span class="tag">Overview</span><span class="tag">Alerts</span></section>
+      <section class="widget-type"><h3>Resource table</h3><p>VMs, LXCs and containers with state, usage and allowlisted actions.</p><span class="tag">Compute</span><span class="tag">Services</span></section>
+      <section class="widget-type"><h3>Dependency map</h3><p>Internet, gateway, compute and services with live state on each node.</p><span class="tag">Overview</span><span class="tag ok">Option C</span></section>
+      <section class="widget-type"><h3>Camera spotlight or wall</h3><p>One important camera on Overview, full live wall on the Cameras page.</p><span class="tag">Overview</span><span class="tag">Cameras</span></section>
+      <section class="widget-type"><h3>Entity tiles</h3><p>Only the Home Assistant sensors and values you explicitly select.</p><span class="tag">Services</span><span class="tag">Custom</span></section>
+      <section class="widget-type"><h3>Open-file inventory</h3><p>Array paths, process and SMB session detail. Admin-only and off Overview.</p><span class="tag">Storage</span><span class="tag warn">Admin</span></section>
+    </div>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script>
+    const chart = (height = 118) => `
+      <svg class="chart" style="height:${height}px" viewBox="0 0 520 118" role="img" aria-label="Sample WAN traffic over 24 hours">
+        <path class="grid" d="M0 24H520M0 52H520M0 80H520" />
+        <path class="area" d="M0 94L20 82L40 88L60 73L80 79L100 62L120 71L140 48L160 58L180 39L200 54L220 31L240 46L260 35L280 51L300 28L320 43L340 33L360 55L380 42L400 65L420 51L440 73L460 61L480 83L500 70L520 77V118H0Z" />
+        <path class="line" d="M0 94L20 82L40 88L60 73L80 79L100 62L120 71L140 48L160 58L180 39L200 54L220 31L240 46L260 35L280 51L300 28L320 43L340 33L360 55L380 42L400 65L420 51L440 73L460 61L480 83L500 70L520 77" />
+        <path class="line secondary" d="M0 103L40 97L80 101L120 88L160 95L200 84L240 92L280 80L320 88L360 82L400 93L440 85L480 96L520 91" />
+      </svg>`
+
+    const heading = (title, subtitle, customize = false) => `
+      <div class="page-heading">
+        <div><h1>${title}</h1><p>${subtitle}</p></div>
+        <div class="page-actions"><span class="freshness"><strong>Live</strong> updated 8s ago</span>${customize ? '<button class="button primary" type="button" data-customize>Customize widgets</button>' : ''}</div>
+      </div>`
+
+    const banner = () => `<button class="attention-banner" type="button" data-go="alerts"><span class="tag bad">Critical</span><strong>ollama stopped on Cosmos</strong><span class="desktop-only">Unexpected exit 18 minutes ago</span><span class="right">2 warnings - review alerts</span></button>`
+
+    const alertRows = () => `<div class="alert-list">
+      <div class="alert-row"><div class="alert-line"><span class="tag bad">Critical</span><strong>ollama stopped</strong><time>18m</time></div><p>Cosmos container exited unexpectedly.</p></div>
+      <div class="alert-row"><div class="alert-line"><span class="tag warn">Warning</span><strong>Unraid array 87.3%</strong><time>2h</time></div><p>5.6 TB free. Critical threshold is 95%.</p></div>
+      <div class="alert-row"><div class="alert-line"><span class="tag warn">Warning</span><strong>pbs-main 84%</strong><time>4h</time></div><p>Backup storage nearing 90%.</p></div>
+    </div>`
+
+    const networkPanel = () => `<section class="panel"><div class="panel-head"><div><h2>WAN traffic</h2><p>OPNsense - 24 hours</p></div><span class="status ok right">Gateway online</span></div><div class="panel-body"><div class="network-kpis"><div><span class="number">206.9</span><small>Mbit/s down</small></div><div><span class="number">29.2</span><small>Mbit/s up</small></div></div>${chart()}<div class="chart-legend"><span>Latency <strong>8.2 ms</strong></span><span>Loss <strong>0%</strong></span><span>NetFlow <strong>v9</strong></span></div></div></section>`
+
+    const focusOverview = () => `${heading('Overview', 'A single operational summary. Open a page only when you need detail.', true)}${banner()}
+      <div class="focus-layout">
+        <section class="panel"><div class="panel-head"><div><h2>System health</h2><p>Seven sources, one compact list</p></div><span class="right">Current / key signal</span></div><div class="health-list">
+          <div class="health-row"><div class="health-name">Proxmox<small>192.168.88.3</small></div><span class="status ok">Healthy</span><span class="health-primary">5 / 6 guests</span><span class="health-secondary">CPU 18% - RAM 62%</span></div>
+          <div class="health-row"><div class="health-name">Unraid<small>192.168.88.10</small></div><span class="status warn">Warning</span><span class="health-primary">Array 87.3%</span><span class="health-secondary">15 / 23 Docker - 2 VMs</span></div>
+          <div class="health-row"><div class="health-name">Cosmos<small>192.168.88.8</small></div><span class="status bad">Attention</span><span class="health-primary">9 / 10 Docker</span><span class="health-secondary">CPU 16% - RAM 55%</span></div>
+          <div class="health-row"><div class="health-name">OPNsense<small>192.168.88.254</small></div><span class="status ok">Online</span><span class="health-primary">207 / 29 Mbit/s</span><span class="health-secondary">8.2 ms - 0% loss</span></div>
+          <div class="health-row"><div class="health-name">Home Assistant<small>Read-only</small></div><span class="status ok">Connected</span><span class="health-primary">486 entities</span><span class="health-secondary">7 unavailable</span></div>
+          <div class="health-row"><div class="health-name">AdGuard<small>192.168.88.253</small></div><span class="status ok">DNS OK</span><span class="health-primary">18.7% blocked</span><span class="health-secondary">42.8k queries - 14 ms</span></div>
+          <div class="health-row"><div class="health-name">Frigate<small>Read-only</small></div><span class="status ok">Healthy</span><span class="health-primary">4 cameras</span><span class="health-secondary">14 events - 71% storage</span></div>
+        </div></section>
+        <div class="focus-side">${networkPanel()}<section class="panel"><div class="panel-head"><div><h2>Needs attention</h2><p>Exceptions, not another set of system cards</p></div><button class="button link right" data-go="alerts">View all</button></div>${alertRows()}</section></div>
+      </div>
+      <div class="stat-strip"><div class="stat-cell"><small>Guests running</small><strong>5 / 6</strong></div><div class="stat-cell"><small>Containers running</small><strong>24 / 33</strong></div><div class="stat-cell"><small>Array free</small><strong>5.6 TB</strong></div><div class="stat-cell"><small>Detections today</small><strong>14</strong></div></div>`
+
+    const signalOverview = () => `${heading('Overview', 'A visual briefing with four numbers and three mixed widgets.', true)}
+      <div class="signal-summary"><span class="big">2 systems need attention</span><span class="copy">Cosmos has a stopped container.<br>Unraid storage is above its warning threshold.</span><span class="status bad">1 critical - 2 warnings</span></div>
+      <div class="kpi-band"><div class="kpi"><small>Guests</small><span class="number">5 / 6</span><span class="change">running</span></div><div class="kpi"><small>Containers</small><span class="number">24 / 33</span><span class="change">- 1 unexpected stop</span></div><div class="kpi"><small>WAN download</small><span class="number">207</span><span class="change">Mbit/s</span></div><div class="kpi"><small>DNS blocked</small><span class="number">18.7%</span><span class="change">42.8k queries</span></div></div>
+      <div class="signal-grid">
+        <section class="panel"><div class="panel-head"><div><h2>Now</h2><p>Issues and recent activity</p></div><button class="button link right" data-go="alerts">Alerts</button></div><div class="panel-body"><div class="now-critical"><strong>ollama stopped on Cosmos</strong><p>Exit code 0 - 18 minutes ago<br>Start action available on Services.</p></div></div><div class="timeline"><div class="timeline-item warn"><strong>Array crossed 85%</strong><span>2 hours ago - still active</span></div><div class="timeline-item"><strong>Home Assistant snapshot</strong><span>09:31 - Proxmox task succeeded</span></div><div class="timeline-item"><strong>NPM restarted</strong><span>09:18 - healthy after 8 seconds</span></div></div></section>
+        <section class="panel"><div class="panel-head"><div><h2>Network signal</h2><p>24h throughput and top talkers</p></div><button class="button link right" data-go="network">Network page</button></div><div class="panel-body">${chart(150)}<div class="chart-legend"><span><span class="swatch"></span>Download <strong>206.9 Mbit/s</strong></span><span><span class="swatch secondary"></span>Upload <strong>29.2 Mbit/s</strong></span></div><div class="talker-list"><div class="talker"><span>192.168.88.10 to VPS</span><strong>18.4 GB</strong></div><div class="talker"><span>192.168.88.73 to Unraid</span><strong>11.8 GB</strong></div><div class="talker"><span>Cosmos to Proxmox</span><strong>6.2 GB</strong></div></div></div></section>
+        <section class="panel camera-panel"><div class="panel-head"><div><h2>Capacity and camera</h2><p>One storage summary, one spotlight</p></div></div><div class="panel-body"><div class="camera-spotlight"><div><strong>Front door - sample preview</strong><span>Live opens on the Cameras page</span></div></div><div class="bar-row"><span class="bar-label">Unraid array</span><span class="bar-value">87%</span><div class="track"><span class="fill warn" style="width:87%"></span></div></div><div class="bar-row"><span class="bar-label">PBS datastore</span><span class="bar-value">84%</span><div class="track"><span class="fill warn" style="width:84%"></span></div></div><div class="bar-row"><span class="bar-label">Frigate recordings</span><span class="bar-value">71%</span><div class="track"><span class="fill" style="width:71%"></span></div></div></div></section>
+      </div>
+      <div class="service-ribbon"><span class="status ok">Proxmox</span><span class="status warn">Unraid</span><span class="status bad">Cosmos</span><span class="status ok">OPNsense</span><span class="status ok">Home Assistant</span><span class="status ok">AdGuard</span><span class="status ok">Frigate</span></div>`
+
+    const topologyOverview = () => `${heading('Overview', 'See dependencies and failures in context. Select a node to open its page.', true)}${banner()}
+      <div class="map-layout">
+        <section class="panel"><div class="panel-head"><div><h2>Infrastructure map</h2><p>Live status placed on the path from Internet to service</p></div><span class="right">7 sources</span></div><div class="topology">
+          <div class="tree-level"><div class="node"><div class="node-top"><strong>Internet</strong><span class="status ok">Reachable</span></div><small>8.2 ms - 0% packet loss</small></div></div><div class="connector"></div>
+          <div class="tree-level"><button class="node" data-go="network"><div class="node-top"><strong>OPNsense</strong><span class="status ok">Online</span></div><small>207 / 29 Mbit/s - NetFlow v9</small></button></div><div class="connector"></div><div class="branches"><span class="mid"></span></div>
+          <div class="tree-level spread"><button class="node" data-go="compute"><div class="node-top"><strong>Proxmox</strong><span class="status ok">Healthy</span></div><small>5 / 6 guests running</small></button><button class="node warn" data-go="storage"><div class="node-top"><strong>Unraid</strong><span class="status warn">Warning</span></div><small>Array 87.3% - parity valid</small></button><button class="node bad" data-go="services"><div class="node-top"><strong>Cosmos</strong><span class="status bad">Attention</span></div><small>9 / 10 containers running</small></button></div><div class="branches"><span class="mid"></span></div>
+          <div class="tree-level spread"><button class="node" data-go="compute"><div class="node-top"><strong>VMs and LXCs</strong><span class="status ok">5 active</span></div><small>Home Assistant and workloads</small></button><button class="node warn" data-go="storage"><div class="node-top"><strong>Array and pools</strong><span class="status warn">5.6 TB free</span></div><small>7 open files - 4 disks OK</small></button><button class="node" data-go="services"><div class="node-top"><strong>App services</strong><span class="status ok">6 healthy</span></div><small>AdGuard - Frigate - HA</small></button></div>
+          <div class="map-caption"><span>Nodes are navigation, not extra widgets.</span><span>Status remains text and colour.</span></div>
+        </div></section>
+        <div class="map-side"><section class="panel"><div class="panel-head"><div><h2>Exceptions</h2><p>Only items needing a decision</p></div></div>${alertRows()}</section><section class="panel"><div class="panel-head"><div><h2>Capacity</h2><p>Current utilisation</p></div></div><div class="panel-body"><div class="bar-row"><span class="bar-label">Array</span><span class="bar-value">87%</span><div class="track"><span class="fill warn" style="width:87%"></span></div></div><div class="bar-row"><span class="bar-label">Proxmox RAM</span><span class="bar-value">62%</span><div class="track"><span class="fill" style="width:62%"></span></div></div><div class="bar-row"><span class="bar-label">Frigate</span><span class="bar-value">71%</span><div class="track"><span class="fill" style="width:71%"></span></div></div></div></section></div>
+      </div>
+      <div class="map-kpis"><div class="map-kpi"><small>Network</small><strong>207 / 29 Mbit/s</strong></div><div class="map-kpi"><small>Workloads</small><strong>5 guests - 24 containers</strong></div><div class="map-kpi"><small>Cameras</small><strong>4 online - 14 events</strong></div></div>`
+
+    const computePage = () => `${heading('Compute', 'Proxmox and Unraid virtualisation, with detail kept off the Overview.')}
+      <div class="detail-grid"><section class="panel"><div class="panel-head"><div><h2>Proxmox guests</h2><p>Node pve - healthy</p></div><span class="status ok right">5 / 6 running</span></div><div class="table-wrap"><table><thead><tr><th>Guest</th><th>Type</th><th>State</th><th>CPU</th><th>Memory</th></tr></thead><tbody><tr><td>homeassistant</td><td>VM</td><td><span class="status ok">Running</span></td><td class="num">8%</td><td class="num">4.2 GB</td></tr><tr><td>homelab-ops</td><td>LXC</td><td><span class="status ok">Running</span></td><td class="num">3%</td><td class="num">412 MB</td></tr><tr><td>test-lxc</td><td>LXC</td><td><span class="status">Stopped</span></td><td class="num">0%</td><td class="num">0 MB</td></tr></tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><div><h2>Unraid VMs</h2><p>Live 7.3 schema</p></div><span class="status ok right">2 running</span></div><div class="table-wrap"><table><thead><tr><th>VM</th><th>State</th><th>vCPU</th><th>Action</th></tr></thead><tbody><tr><td>Hermes</td><td><span class="status ok">Running</span></td><td class="num">4</td><td><button class="button">Restart</button></td></tr><tr><td>Cosmos</td><td><span class="status ok">Running</span></td><td class="num">2</td><td><button class="button">Restart</button></td></tr></tbody></table></div></section>
+      <section class="panel full"><div class="panel-head"><div><h2>Recent compute tasks</h2><p>Real remote task state, not just a successful API response</p></div></div><div class="alert-list"><div class="alert-row"><div class="alert-line"><span class="tag ok">Success</span><strong>Snapshot - homeassistant</strong><time>09:31</time></div><p>Proxmox UPID completed successfully.</p></div><div class="alert-row"><div class="alert-line"><span class="tag warn">Running</span><strong>Backup - pbs-main</strong><time>64%</time></div><p>Task still running on Proxmox.</p></div></div></section></div>`
+
+    const servicesPage = () => `${heading('Services', 'Docker, Home Assistant, AdGuard and Frigate service health.')}
+      <div class="detail-grid wide-left"><section class="panel"><div class="panel-head"><div><h2>Docker on Cosmos</h2><p>9 / 10 running - allowlisted controls</p></div><span class="status bad right">1 stopped</span></div><div class="table-wrap"><table><thead><tr><th>Container</th><th>State</th><th>CPU</th><th>Memory</th><th>Action</th></tr></thead><tbody><tr><td>nginx-proxy-manager</td><td><span class="status ok">Healthy</span></td><td class="num">0.8%</td><td class="num">184 MB</td><td><button class="button">Restart</button></td></tr><tr><td>nextcloud</td><td><span class="status warn">Update</span></td><td class="num">3.1%</td><td class="num">612 MB</td><td><button class="button">Review</button></td></tr><tr><td>ollama</td><td><span class="status bad">Stopped</span></td><td class="num">0%</td><td class="num">0 MB</td><td><button class="button">Start</button></td></tr></tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><div><h2>Home Assistant</h2><p>Read-only selected entities</p></div><span class="status ok right">Live</span></div><div class="panel-body"><div class="entity-grid"><div class="entity"><small>Living room</small><strong>22.4°C</strong></div><div class="entity"><small>Lights on</small><strong>8</strong></div><div class="entity"><small>Outside</small><strong>11.8°C</strong></div><div class="entity"><small>Power</small><strong>642 W</strong></div></div></div></section>
+      <section class="panel"><div class="panel-head"><div><h2>AdGuard DNS</h2><p>Protection enabled</p></div><span class="status ok right">14 ms</span></div><div class="panel-body"><span class="number" style="font-size:28px">18.7%</span><span class="muted"> of 42.8k queries blocked</span><div class="bar-row"><span class="bar-label">Blocked</span><span class="bar-value">8.0k</span><div class="track"><span class="fill" style="width:18.7%"></span></div></div></div></section>
+      <section class="panel"><div class="panel-head"><div><h2>Frigate service</h2><p>4 cameras online</p></div><span class="status ok right">Healthy</span></div><div class="panel-body"><span class="number" style="font-size:28px">14</span><span class="muted"> detections today</span><div class="bar-row"><span class="bar-label">Recording storage</span><span class="bar-value">71%</span><div class="track"><span class="fill" style="width:71%"></span></div></div></div></section></div>`
+
+    const storagePage = () => `${heading('Storage', 'Capacity, disk health and open files belong here, not on the Overview.')}
+      <div class="detail-grid"><section class="panel"><div class="panel-head"><div><h2>Capacity</h2><p>Array, pools and datastores</p></div></div><div class="panel-body"><div class="bar-row"><span class="bar-label">Unraid array</span><span class="bar-value">87.3%</span><div class="track"><span class="fill warn" style="width:87.3%"></span></div></div><div class="bar-row"><span class="bar-label">Cache pool</span><span class="bar-value">68.1%</span><div class="track"><span class="fill" style="width:68.1%"></span></div></div><div class="bar-row"><span class="bar-label">local-zfs</span><span class="bar-value">62%</span><div class="track"><span class="fill" style="width:62%"></span></div></div><div class="bar-row"><span class="bar-label">pbs-main</span><span class="bar-value">84%</span><div class="track"><span class="fill warn" style="width:84%"></span></div></div><div class="bar-row"><span class="bar-label">Frigate</span><span class="bar-value">71%</span><div class="track"><span class="fill" style="width:71%"></span></div></div></div></section>
+      <section class="panel"><div class="panel-head"><div><h2>Array health</h2><p>Parity valid - no errors</p></div><span class="status ok right">SMART OK</span></div><div class="table-wrap"><table><thead><tr><th>Disk</th><th>Temp</th><th>Used</th><th>Status</th></tr></thead><tbody><tr><td>parity</td><td class="num">41°C</td><td class="num">100%</td><td><span class="status ok">OK</span></td></tr><tr><td>disk1</td><td class="num">39°C</td><td class="num">86%</td><td><span class="status ok">OK</span></td></tr><tr><td>disk3</td><td class="num">47°C</td><td class="num">91%</td><td><span class="status warn">Warm</span></td></tr></tbody></table></div></section>
+      <section class="panel full"><div class="panel-head"><div><h2>Open files on the array</h2><p>Admin-only host helper - sample inventory</p></div><span class="tag right">7 files</span></div><div class="table-wrap"><table><thead><tr><th>Share</th><th>Path</th><th>Process</th><th>Session</th><th>Mode</th></tr></thead><tbody><tr><td>Media</td><td>/mnt/user/Media/example.mkv</td><td>plex</td><td>192.168.88.40</td><td>Read</td></tr><tr><td>Backup</td><td>/mnt/user/Backup/example.tar</td><td>duplicacy</td><td>local</td><td>Write</td></tr><tr><td>Apps</td><td>/mnt/user/Apps/example.db</td><td>sqlite</td><td>local</td><td>Read/write</td></tr></tbody></table></div></section></div>`
+
+    const networkPage = () => `${heading('Network', 'OPNsense bandwidth, gateways, NetFlow and DNS.')}
+      <div class="detail-grid wide-left"><section class="panel"><div class="panel-head"><div><h2>WAN history</h2><p>24 hours - 7 and 30 day ranges available</p></div><span class="status ok right">NetFlow collecting</span></div><div class="panel-body"><div class="network-kpis"><div><span class="number">206.9</span><small>Mbit/s down</small></div><div><span class="number">29.2</span><small>Mbit/s up</small></div></div>${chart(190)}</div></section>
+      <section class="panel"><div class="panel-head"><div><h2>Gateway and DNS</h2><p>Current health</p></div></div><div class="alert-list"><div class="alert-row"><div class="alert-line"><span class="status ok">Online</span><strong>WAN_DHCP</strong></div><p>8.2 ms latency - 0% loss</p></div><div class="alert-row"><div class="alert-line"><span class="status ok">DNS OK</span><strong>AdGuard Home</strong></div><p>42.8k queries - 18.7% blocked - 14 ms upstream</p></div><div class="alert-row"><div class="alert-line"><span class="status ok">Collecting</span><strong>NetFlow v9</strong></div><p>Local Insight plus existing remote export.</p></div></div></section>
+      <section class="panel full"><div class="panel-head"><div><h2>Top talkers</h2><p>Last 60 minutes</p></div></div><div class="table-wrap"><table><thead><tr><th>Source</th><th>Destination</th><th>Service</th><th class="num">Traffic</th></tr></thead><tbody><tr><td>192.168.88.10</td><td>172.245.x.x</td><td>HTTPS</td><td class="num">18.4 GB</td></tr><tr><td>192.168.88.73</td><td>192.168.88.10</td><td>SMB</td><td class="num">11.8 GB</td></tr><tr><td>192.168.88.8</td><td>192.168.88.3</td><td>HTTPS</td><td class="num">6.2 GB</td></tr></tbody></table></div></section></div>`
+
+    const camerasPage = () => `${heading('Cameras', 'Live video and events open here. The Overview can show one spotlight or none.')}
+      <section class="panel"><div class="panel-head"><div><h2>Live cameras</h2><p>Sample previews - streams open on demand</p></div><span class="status ok right">4 online</span></div><div class="panel-body"><div class="camera-grid"><div class="camera-spotlight"><div><strong>Front door</strong><span>Sample stream - H.264</span></div></div><div class="camera-spotlight"><div><strong>Driveway</strong><span>Sample stream - H.264</span></div></div><div class="camera-spotlight"><div><strong>Garden</strong><span>Sample stream - H.264</span></div></div></div></div></section>
+      <section class="panel" style="margin-top:14px"><div class="panel-head"><div><h2>Recent events</h2><p>14 detections today</p></div></div><div class="alert-list"><div class="alert-row"><div class="alert-line"><span class="tag">Person</span><strong>Front door</strong><time>09:42</time></div><p>91% confidence - event thumbnail and recording link.</p></div><div class="alert-row"><div class="alert-line"><span class="tag">Car</span><strong>Driveway</strong><time>09:36</time></div><p>88% confidence - event thumbnail and recording link.</p></div></div></section>`
+
+    const alertsPage = () => `${heading('Alerts', 'A dedicated page for active, acknowledged and recovered issues.')}
+      <div class="filters"><button class="filter active">Active 3</button><button class="filter">Acknowledged</button><button class="filter">Recovered</button><button class="filter">Critical</button><button class="filter">Warnings</button></div>
+      <section class="panel"><div class="panel-head"><div><h2>Active alerts</h2><p>Grouped, rate-limited and linked to the relevant page</p></div><span class="tag bad right">1 critical</span></div>${alertRows()}</section>
+      <section class="panel" style="margin-top:14px"><div class="panel-head"><div><h2>Notification delivery</h2><p>Discord and Telegram</p></div></div><div class="alert-list"><div class="alert-row"><div class="alert-line"><span class="tag ok">Delivered</span><strong>ollama stopped</strong><time>09:25</time></div><p>Both destinations acknowledged the provider request.</p></div><div class="alert-row"><div class="alert-line"><span class="tag ok">Delivered</span><strong>Array above 85%</strong><time>07:31</time></div><p>Sent once. Repeat notifications suppressed while unchanged.</p></div></div></section>`
+
+    const overviews = { focus: focusOverview, signal: signalOverview, topology: topologyOverview }
+    const pages = { compute: computePage, services: servicesPage, storage: storagePage, network: networkPage, cameras: camerasPage, alerts: alertsPage }
+    const notes = {
+      focus: 'Least cluttered. One system list, one traffic chart and one alert queue.',
+      signal: 'Default choice. Four KPIs, an activity timeline, a traffic chart and one camera spotlight.',
+      topology: 'Best for dependencies. A live infrastructure map replaces most conventional widgets.'
+    }
+    const pageMeta = {
+      overview: { label: 'Overview', detail: 'Selected Overview layout' },
+      compute: { label: 'Compute', detail: 'VMs, LXCs and tasks' },
+      services: { label: 'Services', detail: 'Docker, HA, DNS and Frigate' },
+      storage: { label: 'Storage', detail: 'Arrays, datastores and open files' },
+      network: { label: 'Network', detail: 'Traffic, flows, gateways and DNS' },
+      cameras: { label: 'Cameras', detail: 'Live video and detections' },
+      alerts: { label: 'Alerts', detail: 'Active, acknowledged and recovered' }
+    }
+    const defaultOrder = Object.keys(pageMeta)
+    let variant = 'signal'
+    let page = 'overview'
+    let defaultPage = 'overview'
+    let pageOrder = [...defaultOrder]
+    let hiddenPages = new Set()
+    const visiblePages = () => pageOrder.filter(id => !hiddenPages.has(id))
+    try {
+      const saved = JSON.parse(localStorage.getItem('homelabOpsPagePreferences') || 'null')
+      if (saved && typeof saved === 'object') {
+        if (overviews[saved.variant]) variant = saved.variant
+        if (Array.isArray(saved.order)) {
+          const clean = saved.order.filter((id, index, list) => pageMeta[id] && list.indexOf(id) === index)
+          pageOrder = [...clean, ...defaultOrder.filter(id => !clean.includes(id))]
+        }
+        if (Array.isArray(saved.hidden)) hiddenPages = new Set(saved.hidden.filter(id => pageMeta[id]))
+        if (hiddenPages.size === pageOrder.length) hiddenPages.clear()
+        if (pageMeta[saved.defaultPage] && !hiddenPages.has(saved.defaultPage)) defaultPage = saved.defaultPage
+        else defaultPage = visiblePages()[0]
+        if (pageMeta[saved.page]) page = saved.page
+        if (hiddenPages.has(page)) page = defaultPage
+      }
+    } catch (_) {
+      // Invalid local preview preferences fall back to the approved defaults.
+    }
+    const main = document.getElementById('app-main')
+    const nav = document.querySelector('.app-nav')
+    const settingsDialog = document.getElementById('settings-dialog')
+    const widgetDialog = document.getElementById('widget-dialog')
+    const pageList = document.getElementById('page-list')
+    const toast = document.getElementById('toast')
+    let toastTimer
+    const notify = message => {
+      clearTimeout(toastTimer)
+      toast.textContent = message
+      toast.hidden = false
+      toastTimer = setTimeout(() => { toast.hidden = true }, 3500)
+    }
+    const saveState = () => localStorage.setItem('homelabOpsPagePreferences', JSON.stringify({
+      variant, page, defaultPage, order: pageOrder, hidden: [...hiddenPages]
+    }))
+    const syncVariantUI = () => {
+      document.querySelectorAll('.variant-button').forEach(item => item.classList.toggle('active', item.dataset.variant === variant))
+      document.getElementById('variant-note').textContent = notes[variant]
+      document.querySelectorAll('input[name="overview-layout"]').forEach(input => { input.checked = input.value === variant })
+    }
+    const renderNav = () => {
+      nav.innerHTML = visiblePages().map(id => `<button class="${id === page ? 'active' : ''}" type="button" data-page="${id}">${pageMeta[id].label}${id === 'alerts' ? ' <span class="tag bad">3</span>' : ''}</button>`).join('')
+    }
+    const render = () => {
+      if (!pageMeta[page]) page = defaultPage
+      renderNav()
+      main.innerHTML = page === 'overview' ? overviews[variant]() : pages[page]()
+      main.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => { page = button.dataset.go; render() }))
+      main.querySelectorAll('[data-customize]').forEach(button => button.addEventListener('click', () => widgetDialog.showModal()))
+      main.querySelectorAll('.detail-grid button.button, .table-wrap button.button').forEach(button => button.addEventListener('click', () => notify('Design preview only. No remote action was sent.')))
+      saveState()
+      if (!settingsDialog.open && !widgetDialog.open) window.scrollTo(0, 0)
+    }
+    const renderSettings = () => {
+      syncVariantUI()
+      pageList.innerHTML = pageOrder.map((id, index) => {
+        const hidden = hiddenPages.has(id)
+        const description = id === 'overview' ? `${variant[0].toUpperCase() + variant.slice(1)} layout` : pageMeta[id].detail
+        return `<div class="page-row" draggable="true" data-id="${id}">
+          <span class="page-grip" aria-hidden="true">::</span>
+          <div class="page-name"><strong>${pageMeta[id].label}</strong><small>${description}</small></div>
+          <label class="page-check landing-check"><input type="radio" name="landing-page" data-default="${id}" ${defaultPage === id ? 'checked' : ''} ${hidden ? 'disabled' : ''}>Landing</label>
+          <div class="order-buttons"><button class="button" type="button" data-move="-1" data-id="${id}" ${index === 0 ? 'disabled' : ''}>Up</button><button class="button" type="button" data-move="1" data-id="${id}" ${index === pageOrder.length - 1 ? 'disabled' : ''}>Down</button></div>
+          <label class="page-check visibility-check"><input type="checkbox" data-visibility="${id}" ${hidden ? '' : 'checked'}>Show</label>
+        </div>`
+      }).join('')
+      pageList.querySelectorAll('[data-visibility]').forEach(input => input.addEventListener('change', () => {
+        const id = input.dataset.visibility
+        if (!input.checked && visiblePages().length === 1 && !hiddenPages.has(id)) {
+          input.checked = true
+          notify('At least one content page must remain visible.')
+          return
+        }
+        if (input.checked) hiddenPages.delete(id)
+        else hiddenPages.add(id)
+        if (hiddenPages.has(defaultPage)) defaultPage = visiblePages()[0]
+        if (hiddenPages.has(page)) page = defaultPage
+        render()
+        renderSettings()
+      }))
+      pageList.querySelectorAll('[data-default]').forEach(input => input.addEventListener('change', () => {
+        defaultPage = input.dataset.default
+        saveState()
+        renderSettings()
+        notify(`${pageMeta[defaultPage].label} is now the landing page.`)
+      }))
+      pageList.querySelectorAll('[data-move]').forEach(button => button.addEventListener('click', () => {
+        const from = pageOrder.indexOf(button.dataset.id)
+        const to = from + Number(button.dataset.move)
+        if (from < 0 || to < 0 || to >= pageOrder.length) return
+        const [id] = pageOrder.splice(from, 1)
+        pageOrder.splice(to, 0, id)
+        render()
+        renderSettings()
+      }))
+      let dragged = null
+      pageList.querySelectorAll('.page-row').forEach(row => {
+        row.addEventListener('dragstart', event => {
+          if (event.target.closest('button,input,label')) { event.preventDefault(); return }
+          dragged = row
+          row.classList.add('dragging')
+          event.dataTransfer.effectAllowed = 'move'
+        })
+        row.addEventListener('dragover', event => {
+          if (!dragged || dragged === row) return
+          event.preventDefault()
+          const rect = row.getBoundingClientRect()
+          pageList.insertBefore(dragged, event.clientY > rect.top + rect.height / 2 ? row.nextSibling : row)
+        })
+        row.addEventListener('dragend', () => {
+          row.classList.remove('dragging')
+          dragged = null
+          pageOrder = [...pageList.querySelectorAll('.page-row')].map(item => item.dataset.id)
+          render()
+          renderSettings()
+        })
+      })
+    }
+    nav.addEventListener('click', event => {
+      const button = event.target.closest('button[data-page]')
+      if (button) { page = button.dataset.page; render() }
+    })
+    document.querySelectorAll('.variant-button').forEach(button => button.addEventListener('click', () => {
+      variant = button.dataset.variant
+      page = 'overview'
+      hiddenPages.delete('overview')
+      syncVariantUI()
+      render()
+    }))
+    document.querySelectorAll('input[name="overview-layout"]').forEach(input => input.addEventListener('change', () => {
+      variant = input.value
+      syncVariantUI()
+      render()
+      renderSettings()
+    }))
+    document.getElementById('open-settings').addEventListener('click', () => { renderSettings(); settingsDialog.showModal() })
+    document.getElementById('close-settings').addEventListener('click', () => settingsDialog.close())
+    document.getElementById('done-settings').addEventListener('click', () => settingsDialog.close())
+    document.getElementById('reset-pages').addEventListener('click', () => {
+      variant = 'signal'
+      page = 'overview'
+      defaultPage = 'overview'
+      pageOrder = [...defaultOrder]
+      hiddenPages.clear()
+      syncVariantUI()
+      render()
+      renderSettings()
+      notify('Default Signal layout and page order restored.')
+    })
+    document.getElementById('open-widgets').addEventListener('click', () => widgetDialog.showModal())
+    document.getElementById('close-widgets').addEventListener('click', () => widgetDialog.close())
+    syncVariantUI()
+    render()
+  </script>
+</body>
+</html>

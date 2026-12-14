@@ -1,4 +1,4 @@
-# nexdeck as one slim container.
+# homelab-ops as one slim container (modified nexdeck fork).
 #
 # Two stages: the frontend is built first, then only the finished files land
 # in the image. Node and its node_modules stay outside; FastAPI serves the
@@ -21,6 +21,10 @@ RUN npm run build
 
 # --- Stage 2: runtime ------------------------------------------------------------
 FROM python:3.13-slim
+
+LABEL org.opencontainers.image.title="homelab-ops" \
+      org.opencontainers.image.description="LAN-oriented homelab operations dashboard (modified nexdeck fork)" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later"
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \

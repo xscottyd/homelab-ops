@@ -1,11 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { applyBrand, NO_BRAND, tabTitle } from './brand'
+import { applyBrand, NO_BRAND, shownName, tabTitle } from './brand'
+
+describe('the installation name', () => {
+  it('falls back to homelab ops without a name of its own', () => {
+    expect(shownName(NO_BRAND)).toBe('homelab ops')
+  })
+
+  it('keeps a custom name when the installation has one', () => {
+    expect(shownName({ ...NO_BRAND, name: 'Homelab Nord' })).toBe('Homelab Nord')
+  })
+})
 
 describe('the tab title', () => {
-  it('says nexdeck without a name of its own', () => {
-    expect(tabTitle(NO_BRAND)).toBe('nexdeck')
-    expect(tabTitle(NO_BRAND, 'Home')).toBe('Home · nexdeck')
+  it('says homelab ops without a name of its own', () => {
+    expect(tabTitle(NO_BRAND)).toBe('homelab ops')
+    expect(tabTitle(NO_BRAND, 'Home')).toBe('Home · homelab ops')
   })
 
   it('carries the installation name, with the board in front when wanted', () => {
@@ -40,7 +50,7 @@ describe('the icons in the head', () => {
     expect(href('icon')).toBe('/icon.svg')
     expect(document.head.querySelector('link[rel="icon"]')?.getAttribute('type')).toBe('image/svg+xml')
     expect(href('apple-touch-icon')).toBe('/apple-touch-icon.png')
-    expect(document.head.querySelector('link[rel="search"]')?.getAttribute('title')).toBe('nexdeck')
-    expect(document.title).toBe('nexdeck')
+    expect(document.head.querySelector('link[rel="search"]')?.getAttribute('title')).toBe('homelab ops')
+    expect(document.title).toBe('homelab ops')
   })
 })

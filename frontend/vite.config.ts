@@ -28,9 +28,9 @@ export default defineConfig({
       filename: 'sw.ts',
       injectRegister: 'auto',
       manifest: {
-        name: 'nexdeck',
-        short_name: 'nexdeck',
-        description: 'The live homelab dashboard.',
+        name: 'homelab ops',
+        short_name: 'homelab ops',
+        description: 'The homelab operations dashboard.',
         theme_color: '#0a0d12',
         background_color: '#0a0d12',
         display: 'standalone',

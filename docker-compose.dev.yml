@@ -1,0 +1,12 @@
+# Local development and demo override.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+#
+# Demo data lives in ./data-dev so it can never pollute production data in
+# ./data. The Docker socket is still not mounted.
+services:
+  homelab-ops:
+    environment:
+      - NEXDECK_DEMO=1
+    volumes:
+      - ./data-dev:/data

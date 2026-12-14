@@ -8,6 +8,8 @@ backend/data*/
 # The compose file in the README mounts ./data, so a checkout that is also
 # a running installation puts secret.key and the database right here.
 /data/
+# Demo data from docker-compose.dev.yml.
+/data-dev/
 backend/.e2e-data/
 
 # Node
@@ -25,6 +27,9 @@ frontend/test-results/
 tools/personal-data.local.txt
 .DS_Store
 Thumbs.db
+
+# Agent run logs (the plans themselves stay tracked)
+.hermes/runs/
 
 # Build output of tsc -b
 frontend/*.tsbuildinfo

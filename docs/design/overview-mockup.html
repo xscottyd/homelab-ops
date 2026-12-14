@@ -1,0 +1,1043 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>Homelab Ops - Overview mockup</title>
+  <style>
+    :root {
+      --bg: #0b0f14;
+      --surface: #111820;
+      --surface-2: #16212b;
+      --surface-3: #1a2732;
+      --text: #e7edf2;
+      --muted: #9aa8b4;
+      --faint: #82929e;
+      --line: #263642;
+      --accent: #4cc2c7;
+      --accent-ink: #071c1e;
+      --ok: #63d49b;
+      --warn: #f0bd61;
+      --bad: #f07e87;
+      --shadow: 0 10px 28px rgb(0 0 0 / .18);
+      --radius: 12px;
+    }
+    html[data-theme="light"] {
+      --bg: #edf2f4;
+      --surface: #ffffff;
+      --surface-2: #f5f8f9;
+      --surface-3: #eaf0f2;
+      --text: #172129;
+      --muted: #52616c;
+      --faint: #687883;
+      --line: #d3dfe3;
+      --accent: #087f86;
+      --accent-ink: #f4ffff;
+      --ok: #147a4d;
+      --warn: #8a5a00;
+      --bad: #b3293a;
+      --shadow: 0 10px 24px rgb(30 55 65 / .08);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      min-width: 320px;
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Geist, "Segoe UI", Arial, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    button, a, input { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, a:focus-visible, input:focus-visible, [draggable="true"]:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    [hidden] { display: none !important; }
+    .mono, .metric-value, .metric-number, td.num, .chart-value {
+      font-family: "JetBrains Mono", Consolas, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    .mock-banner {
+      min-height: 30px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 6px 16px;
+      background: var(--surface-3);
+      border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      text-align: center;
+    }
+    .mock-banner strong { color: var(--accent); }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      min-height: 64px;
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      padding: 10px 24px;
+      background: color-mix(in srgb, var(--bg) 94%, transparent);
+      border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(14px);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex: 0 0 auto;
+    }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border-radius: 9px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-family: "JetBrains Mono", monospace;
+      font-weight: 800;
+      letter-spacing: -.08em;
+    }
+    .brand-name { font-size: 15px; font-weight: 750; letter-spacing: -.02em; }
+    .brand-sub { display: block; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+    }
+    .nav a, .nav button {
+      min-height: 38px;
+      display: inline-flex;
+      align-items: center;
+      padding: 8px 11px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .nav a:hover, .nav button:hover { background: var(--surface-2); color: var(--text); text-decoration: none; }
+    .nav .active { background: var(--surface-3); color: var(--text); }
+    .top-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; flex: 0 0 auto; }
+    .search-wrap { position: relative; width: min(330px, 25vw); }
+    .search {
+      width: 100%;
+      height: 38px;
+      padding: 8px 52px 8px 13px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+    }
+    .search::placeholder { color: var(--faint); }
+    .search-hint { position: absolute; right: 10px; top: 9px; color: var(--faint); font-size: 11px; }
+    .icon-button, .button {
+      min-height: 38px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    .icon-button:hover, .button:hover { background: var(--surface-2); }
+    .button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .button.primary:hover { filter: brightness(1.06); }
+    .button.subtle { background: transparent; }
+    .button.danger { color: var(--bad); }
+    .button:disabled { opacity: .5; cursor: not-allowed; }
+    .avatar {
+      width: 34px;
+      height: 34px;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      background: var(--surface-3);
+      border: 1px solid var(--line);
+      color: var(--accent);
+      font-size: 11px;
+      font-weight: 800;
+    }
+    main { width: min(1800px, 100%); margin: 0 auto; padding: 22px 24px 42px; }
+    .context {
+      display: flex;
+      align-items: flex-end;
+      gap: 18px;
+      margin-bottom: 18px;
+    }
+    h1 { margin: 0; font-size: 25px; line-height: 1.2; letter-spacing: -.04em; }
+    .context p { margin: 5px 0 0; color: var(--muted); }
+    .context-alert {
+      min-height: 30px;
+      display: inline-flex;
+      align-items: center;
+      margin-top: 7px;
+      padding: 4px 0;
+      border: 0;
+      background: transparent;
+      color: var(--bad);
+      font-size: 12px;
+      font-weight: 650;
+      text-align: left;
+    }
+    .context-alert:hover { text-decoration: underline; }
+    .context-actions { display: flex; align-items: center; gap: 9px; margin-left: auto; }
+    .freshness { color: var(--muted); font-size: 12px; white-space: nowrap; }
+    .freshness strong { color: var(--ok); font-weight: 650; }
+    .dashboard { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; align-items: start; }
+    .card {
+      position: relative;
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .card.warn { border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+    .card.critical { border-color: color-mix(in srgb, var(--bad) 62%, var(--line)); }
+    .card-inner { padding: 16px; }
+    .card-header { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 14px; }
+    .card-heading { min-width: 0; }
+    .card-title { margin: 0; font-size: 14px; font-weight: 750; letter-spacing: -.01em; }
+    .card-subtitle { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+    .card-tools { display: flex; align-items: center; gap: 7px; margin-left: auto; }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+      padding: 3px 7px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 750;
+      text-transform: uppercase;
+      letter-spacing: .035em;
+    }
+    .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+    .status.ok { color: var(--ok); }
+    .status.warn { color: var(--warn); }
+    .status.bad { color: var(--bad); }
+    .drag-handle {
+      display: none;
+      color: var(--faint);
+      font-family: monospace;
+      font-size: 15px;
+      letter-spacing: -3px;
+      cursor: grab;
+      user-select: none;
+    }
+    body.editing .card { outline: 1px dashed var(--accent); outline-offset: 3px; }
+    body.editing .drag-handle { display: inline; }
+    body.editing .card[draggable="true"] { cursor: grab; }
+    .card.dragging { opacity: .45; }
+    .edit-note {
+      display: none;
+      margin: -6px 0 16px;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--muted);
+    }
+    body.editing .edit-note { display: flex; align-items: center; gap: 12px; }
+    .edit-note .button { margin-left: auto; }
+    .span-2 { grid-column: span 2; }
+    .span-3 { grid-column: span 3; }
+    .span-4 { grid-column: span 4; }
+    .span-5 { grid-column: span 5; }
+    .span-6 { grid-column: span 6; }
+    .span-7 { grid-column: span 7; }
+    .span-8 { grid-column: span 8; }
+    .span-12 { grid-column: span 12; }
+    .metric-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .metric { min-width: 0; }
+    .metric-label { display: block; color: var(--muted); font-size: 11px; }
+    .metric-value { display: block; margin-top: 3px; color: var(--text); font-size: 20px; font-weight: 750; letter-spacing: -.045em; }
+    .metric-value.small { font-size: 17px; }
+    .metric-value.ok { color: var(--ok); }
+    .metric-value.warn { color: var(--warn); }
+    .metric-value.bad { color: var(--bad); }
+    .metric-note { display: block; margin-top: 2px; color: var(--faint); font-size: 11px; }
+    .hero-metric { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; }
+    .hero-metric .metric-number { font-size: 30px; font-weight: 780; letter-spacing: -.06em; }
+    .hero-metric .metric-unit { color: var(--muted); font-size: 12px; }
+    .chart { width: 100%; height: 72px; display: block; margin: 6px 0 10px; }
+    .chart .gridline { stroke: var(--line); stroke-width: 1; }
+    .chart .area { fill: color-mix(in srgb, var(--accent) 13%, transparent); }
+    .chart .line { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+    .chart .line.secondary { stroke: var(--faint); stroke-width: 1.6; }
+    .chart-caption { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: 11px; }
+    .chart-caption strong { color: var(--text); font-weight: 650; }
+    .bar-row { display: grid; grid-template-columns: minmax(70px, 1fr) auto; gap: 6px 12px; align-items: center; margin-top: 11px; }
+    .bar-label { color: var(--muted); font-size: 11px; }
+    .bar-value { font-family: "JetBrains Mono", monospace; font-size: 11px; }
+    .track { grid-column: 1 / -1; height: 4px; background: var(--surface-3); border-radius: 3px; overflow: hidden; }
+    .fill { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+    .fill.warn { background: var(--warn); }
+    .fill.bad { background: var(--bad); }
+    .split { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .section-label { margin: 15px 0 8px; color: var(--faint); font-size: 11px; font-weight: 750; letter-spacing: .07em; text-transform: uppercase; }
+    .list { display: grid; gap: 0; }
+    .list-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 10px;
+      align-items: center;
+      min-height: 42px;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--line);
+    }
+    .list-row:last-child { border-bottom: 0; padding-bottom: 0; }
+    .list-row:first-child { padding-top: 0; }
+    .row-title { display: block; min-width: 0; color: var(--text); font-size: 12px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row-meta { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row-value { color: var(--text); font-family: "JetBrains Mono", monospace; font-size: 11px; text-align: right; white-space: nowrap; }
+    .row-value.ok { color: var(--ok); }
+    .row-value.warn { color: var(--warn); }
+    .row-value.bad { color: var(--bad); }
+    .row-actions { display: flex; gap: 6px; align-items: center; }
+    .mini-action {
+      min-height: 30px;
+      padding: 5px 8px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 650;
+    }
+    .mini-action:hover { color: var(--text); border-color: var(--accent); }
+    .card-footer {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 14px -16px -16px;
+      padding: 10px 16px;
+      border-top: 1px solid var(--line);
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 11px;
+    }
+    .card-footer strong { color: var(--text); }
+    .card-footer a { margin-left: auto; font-weight: 650; }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 7px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .tag.ok { color: var(--ok); }
+    .tag.warn { color: var(--warn); }
+    .tag.bad { color: var(--bad); }
+    .donut-row { display: flex; align-items: center; gap: 15px; }
+    .donut {
+      width: 82px;
+      height: 82px;
+      flex: 0 0 auto;
+      display: grid;
+      place-items: center;
+      border-radius: 50%;
+      background: conic-gradient(var(--accent) 0 71%, var(--surface-3) 71% 100%);
+      position: relative;
+    }
+    .donut::after { content: ""; position: absolute; inset: 7px; border-radius: 50%; background: var(--surface); }
+    .donut span { position: relative; z-index: 1; font-family: "JetBrains Mono", monospace; font-size: 17px; font-weight: 750; }
+    .alert-item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .alert-item:last-child { border-bottom: 0; }
+    .alert-top { display: flex; align-items: center; gap: 8px; }
+    .alert-title { font-size: 12px; font-weight: 700; }
+    .alert-time { margin-left: auto; color: var(--faint); font-size: 11px; white-space: nowrap; }
+    .alert-item p { margin: 5px 0 7px; color: var(--muted); font-size: 11px; }
+    .alert-item a { font-size: 11px; font-weight: 650; }
+    .entity-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+    .entity {
+      padding: 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface-2);
+    }
+    .entity-name { display: block; color: var(--muted); font-size: 11px; }
+    .entity-value { display: block; margin-top: 4px; font-family: "JetBrains Mono", monospace; font-size: 15px; font-weight: 700; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    th { padding: 0 0 8px; color: var(--faint); font-size: 11px; font-weight: 750; text-align: left; text-transform: uppercase; letter-spacing: .05em; }
+    td { padding: 9px 8px 9px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+    tr:last-child td { border-bottom: 0; }
+    td.num { text-align: right; }
+    .event-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .event-thumb, .camera-frame {
+      position: relative;
+      min-height: 108px;
+      display: flex;
+      align-items: flex-end;
+      padding: 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #121c24;
+      overflow: hidden;
+    }
+    .event-thumb::before, .camera-frame::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: rgb(76 194 199 / .035);
+      pointer-events: none;
+    }
+    .event-thumb span, .camera-frame span { position: relative; color: #d7e2e8; font-size: 12px; font-weight: 650; }
+    .event-thumb small, .camera-frame small { position: relative; display: block; margin-top: 3px; color: #a9b6bf; font-size: 11px; }
+    .event-thumb .event-kind {
+      position: absolute;
+      left: 12px;
+      top: 10px;
+      color: #8fa3af;
+      font-family: "JetBrains Mono", monospace;
+      font-size: 10px;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+    }
+    .camera-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .camera-frame { min-height: 166px; }
+    .camera-label { position: absolute !important; left: 12px; top: 10px; z-index: 1; }
+    .live-label { position: absolute !important; right: 12px; top: 10px; color: #f07e87 !important; font-family: "JetBrains Mono", monospace; font-size: 11px !important; }
+    .camera-copy { position: relative; z-index: 1; padding-top: 28px; }
+    .job { padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .job:last-child { border-bottom: 0; }
+    .job-head { display: flex; gap: 8px; align-items: center; }
+    .job-name { font-size: 11px; font-weight: 650; }
+    .job p { margin: 4px 0 0; color: var(--muted); font-size: 11px; }
+    .empty-state { grid-column: 1 / -1; padding: 40px; text-align: center; color: var(--muted); }
+    dialog {
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+      color: var(--text);
+      box-shadow: 0 28px 90px rgb(0 0 0 / .45);
+    }
+    dialog::backdrop { background: rgb(3 7 10 / .65); backdrop-filter: blur(3px); }
+    .action-dialog { width: min(480px, calc(100vw - 28px)); }
+    .dialog-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px; border-bottom: 1px solid var(--line); }
+    .dialog-head h2 { margin: 0; font-size: 18px; letter-spacing: -.025em; }
+    .dialog-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+    .dialog-close { margin-left: auto; min-width: 38px; }
+    .dialog-body { padding: 18px; }
+    .dialog-body p { color: var(--muted); }
+    .impact {
+      margin: 12px 0;
+      padding: 11px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .field { display: grid; gap: 6px; margin-top: 14px; }
+    .field label { font-size: 12px; font-weight: 650; }
+    .field input {
+      width: 100%;
+      min-height: 42px;
+      padding: 9px 11px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface-2);
+      color: var(--text);
+    }
+    .field small { color: var(--faint); }
+    .check { display: flex; align-items: flex-start; gap: 9px; margin-top: 14px; color: var(--muted); font-size: 12px; }
+    .check input { width: 17px; height: 17px; margin-top: 2px; accent-color: var(--accent); }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 9px; padding: 14px 18px; border-top: 1px solid var(--line); }
+    .alerts-dialog { width: min(650px, calc(100vw - 28px)); max-height: min(780px, calc(100dvh - 40px)); }
+    .filter-row { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 14px; }
+    .filter { min-height: 34px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); color: var(--muted); font-size: 11px; }
+    .filter.active { border-color: var(--accent); color: var(--accent); }
+    .toast {
+      position: fixed;
+      right: 18px;
+      bottom: 18px;
+      z-index: 60;
+      max-width: min(390px, calc(100vw - 36px));
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      background: var(--surface-3);
+      color: var(--text);
+      box-shadow: var(--shadow);
+      font-size: 12px;
+    }
+    @media (max-width: 1399px) {
+      .topbar { gap: 14px; padding-inline: 18px; }
+      .nav a, .nav button { padding-inline: 8px; }
+      .brand-sub { display: none; }
+      main { padding-inline: 18px; }
+    }
+    @media (max-width: 1199px) {
+      .span-2, .span-3, .span-4, .span-5, .span-6, .span-7, .span-8 { grid-column: span 6; }
+      .top-actions .avatar { display: none; }
+      .search-wrap { width: 230px; }
+      .nav { order: 3; width: 100%; overflow-x: auto; padding-bottom: 2px; }
+      .topbar { flex-wrap: wrap; gap: 8px 14px; }
+      .top-actions { min-height: 38px; }
+    }
+    @media (max-width: 767px) {
+      .mock-banner { flex-wrap: wrap; gap: 2px 8px; font-size: 11px; }
+      .topbar { position: relative; padding: 10px 12px; }
+      .brand-name { font-size: 14px; }
+      .top-actions { gap: 8px; }
+      .search-wrap { width: 100%; order: 2; }
+      .search-hint { display: none; }
+      .search { padding-right: 13px; }
+      .top-actions { width: 100%; order: 1; margin-left: 0; }
+      .top-actions .button.theme-toggle { margin-left: auto; }
+      .nav { order: 3; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; overflow: visible; }
+      .nav a, .nav button { min-height: 44px; justify-content: center; padding-inline: 4px; font-size: 12px; }
+      main { padding: 16px 12px 32px; }
+      .context { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+      .context-actions { width: 100%; margin-left: 0; flex-wrap: wrap; }
+      .context-alert { min-height: 44px; }
+      .freshness { width: 100%; }
+      #edit-layout { display: none; }
+      .span-2, .span-3, .span-4, .span-5, .span-6, .span-7, .span-8, .span-12 { grid-column: 1; }
+      .dashboard { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+      .card-inner { padding: 14px; }
+      .card-subtitle, .metric-label, .metric-note, .row-meta, .card-footer { font-size: 12px; }
+      .card-footer { margin: 14px -14px -14px; padding-inline: 14px; }
+      .card-footer a { min-height: 44px; display: inline-flex; align-items: center; margin-block: -10px; }
+      .list-row a.row-value { min-height: 44px; display: inline-flex; align-items: center; margin-block: -10px; }
+      .alert-item a { min-height: 44px; display: inline-flex; align-items: center; margin-block: 2px -8px; }
+      .metric-row { gap: 8px; }
+      .metric-value { font-size: 18px; }
+      .split { grid-template-columns: 1fr; }
+      .camera-grid { grid-template-columns: 1fr; }
+      .event-grid { grid-template-columns: 1fr 1fr; }
+      .button, .icon-button, .mini-action, .filter { min-height: 44px; }
+      .mini-action { padding-inline: 11px; }
+      .edit-note { flex-wrap: wrap; }
+      .edit-note .button { margin-left: 0; }
+      .dialog-actions .button { flex: 1; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="mock-banner"><strong>Design mockup</strong><span>Sample data only - not connected to your systems</span></div>
+  <header class="topbar" id="top">
+    <div class="brand" aria-label="Homelab Ops">
+      <div class="brand-mark">H/</div>
+      <div><div class="brand-name">homelab ops</div><span class="brand-sub">infrastructure console</span></div>
+    </div>
+    <nav class="nav" aria-label="Primary navigation">
+      <a class="active" href="#top">Overview</a>
+      <a href="#docker">Infrastructure</a>
+      <a href="#network">Network</a>
+      <a href="#storage">Storage</a>
+      <a href="#cameras">Cameras</a>
+      <button type="button" id="open-alerts">Alerts <span class="tag bad" id="nav-alert-count">3</span></button>
+    </nav>
+    <div class="top-actions">
+      <div class="search-wrap">
+        <input class="search" id="search" type="search" placeholder="Search systems, services, actions" aria-label="Search widgets">
+        <span class="search-hint">Ctrl K</span>
+      </div>
+      <button class="button subtle theme-toggle" type="button" id="theme-toggle" aria-label="Switch to light theme">Light</button>
+      <div class="avatar" aria-label="Signed in as admin">AD</div>
+    </div>
+  </header>
+
+  <main>
+    <section class="context" aria-labelledby="page-title">
+      <div>
+        <h1 id="page-title">Overview</h1>
+        <p>7 systems reporting <span class="tag warn">2 warnings</span> <span class="tag bad">1 critical</span></p>
+        <button class="context-alert" type="button" id="context-alert">Critical: ollama stopped on Cosmos - inspect alert</button>
+      </div>
+      <div class="context-actions">
+        <span class="freshness"><strong>Live</strong> <span id="freshness">updated 8 seconds ago</span></span>
+        <button class="button" type="button" id="refresh">Refresh</button>
+        <button class="button primary" type="button" id="edit-layout" aria-pressed="false">Edit layout</button>
+      </div>
+    </section>
+
+    <div class="edit-note" role="status">
+      <span>Drag cards to rearrange this mockup. Mobile keeps the same order in one column.</span>
+      <button class="button subtle" type="button" id="reset-layout">Reset layout</button>
+    </div>
+
+    <div class="dashboard" id="dashboard">
+      <article class="card span-4" id="proxmox" data-title="Proxmox virtual machines datastore" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">Proxmox</h2><span class="card-subtitle">pve - 1 node online</span></div>
+            <div class="card-tools"><span class="status ok">Healthy</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="hero-metric"><span class="metric-number">5 / 6</span><span class="metric-unit">guests running</span><span class="tag ok" style="margin-left:auto">LXC 4</span></div>
+          <div class="metric-row">
+            <div class="metric"><span class="metric-label">CPU</span><span class="metric-value">18.4%</span><span class="metric-note">8 cores</span></div>
+            <div class="metric"><span class="metric-label">Memory</span><span class="metric-value">61.8%</span><span class="metric-note">19.8 / 32 GB</span></div>
+            <div class="metric"><span class="metric-label">Uptime</span><span class="metric-value">41d</span><span class="metric-note">since 2 Nov</span></div>
+          </div>
+          <div class="section-label">Datastores</div>
+          <div class="bar-row"><span class="bar-label">local-zfs</span><span class="bar-value">62%</span><div class="track"><span class="fill" style="width:62%"></span></div></div>
+          <div class="bar-row"><span class="bar-label">pbs-main</span><span class="bar-value warn">84%</span><div class="track"><span class="fill warn" style="width:84%"></span></div></div>
+          <footer class="card-footer"><span><strong>12</strong> tasks OK</span><span><strong>1</strong> backup due</span><a href="#activity">Tasks</a></footer>
+        </div>
+      </article>
+
+      <article class="card span-4" id="unraid" data-title="Unraid array pools virtual machines open files" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">Unraid</h2><span class="card-subtitle">Array started - 2 VMs running</span></div>
+            <div class="card-tools"><span class="status warn">Warning</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="metric-row">
+            <div class="metric"><span class="metric-label">CPU</span><span class="metric-value">35.5%</span><span class="metric-note">16 threads</span></div>
+            <div class="metric"><span class="metric-label">Memory</span><span class="metric-value">77.9%</span><span class="metric-note">48.7 / 50.1 GB</span></div>
+            <div class="metric"><span class="metric-label">Docker</span><span class="metric-value">15 / 23</span><span class="metric-note">containers running</span></div>
+          </div>
+          <div class="bar-row"><span class="bar-label">Array used</span><span class="bar-value warn">87.3%</span><div class="track"><span class="fill warn" style="width:87.3%"></span></div></div>
+          <div class="bar-row"><span class="bar-label">Cache pool</span><span class="bar-value">68.1%</span><div class="track"><span class="fill" style="width:68.1%"></span></div></div>
+          <div class="list" style="margin-top:12px">
+            <div class="list-row"><div><span class="row-title">Parity</span><span class="row-meta">Last check finished with 0 errors</span></div><span class="row-value ok">Valid</span></div>
+            <div class="list-row"><div><span class="row-title">Open files</span><span class="row-meta">3 SMB sessions on the array</span></div><a class="row-value" href="#storage">7 files</a></div>
+          </div>
+          <footer class="card-footer"><span><strong>4</strong> disks OK</span><span><strong>1</strong> disk warm</span><a href="#storage">Storage</a></footer>
+        </div>
+      </article>
+
+      <article class="card span-4" id="opnsense" data-title="OPNsense WAN bandwidth gateway firewall" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">OPNsense</h2><span class="card-subtitle">WAN_DHCP - 8.2 ms, 0% loss</span></div>
+            <div class="card-tools"><span class="status ok">Online</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="split">
+            <div class="metric"><span class="metric-label">WAN down</span><span class="metric-value">206.9 <small style="font-size:10px">Mbit/s</small></span><span class="metric-note">peak 312.4</span></div>
+            <div class="metric"><span class="metric-label">WAN up</span><span class="metric-value">29.2 <small style="font-size:10px">Mbit/s</small></span><span class="metric-note">peak 48.1</span></div>
+          </div>
+          <svg class="chart" viewBox="0 0 360 72" role="img" aria-label="Sample WAN traffic over 24 hours">
+            <path class="gridline" d="M0 18H360M0 36H360M0 54H360" />
+            <path class="area" d="M0 58L12 52L24 55L36 47L48 50L60 41L72 46L84 34L96 39L108 29L120 36L132 24L144 30L156 21L168 27L180 19L192 28L204 16L216 25L228 20L240 33L252 26L264 39L276 31L288 43L300 37L312 49L324 42L336 53L348 46L360 50V72H0Z" />
+            <path class="line" d="M0 58L12 52L24 55L36 47L48 50L60 41L72 46L84 34L96 39L108 29L120 36L132 24L144 30L156 21L168 27L180 19L192 28L204 16L216 25L228 20L240 33L252 26L264 39L276 31L288 43L300 37L312 49L324 42L336 53L348 46L360 50" />
+            <path class="line secondary" d="M0 65L30 62L60 64L90 57L120 61L150 55L180 60L210 51L240 56L270 52L300 58L330 54L360 59" />
+          </svg>
+          <div class="chart-caption"><span>24h traffic</span><span><strong>NetFlow v9</strong> collecting</span></div>
+          <footer class="card-footer"><span>CPU <strong>14%</strong></span><span>Memory <strong>38%</strong></span><a href="#network">Flows</a></footer>
+        </div>
+      </article>
+
+      <article class="card span-5" id="docker" data-title="Docker Cosmos containers controls updates" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">Docker on Cosmos</h2><span class="card-subtitle">Ubuntu guest healthy - 9 / 10 containers running</span></div>
+            <div class="card-tools"><span class="status warn">1 stopped</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="metric-row" style="margin-bottom:12px">
+            <div class="metric"><span class="metric-label">Guest CPU</span><span class="metric-value small">16.2%</span></div>
+            <div class="metric"><span class="metric-label">Guest RAM</span><span class="metric-value small">54.7%</span></div>
+            <div class="metric"><span class="metric-label">Root disk</span><span class="metric-value small">63.1%</span></div>
+          </div>
+          <div class="list">
+            <div class="list-row"><div><span class="row-title">nginx-proxy-manager</span><span class="row-meta">Up 12 days - 0.8% CPU - 184 MB</span></div><div class="row-actions"><span class="row-value ok">Healthy</span><button class="mini-action" data-action="Restart" data-target="nginx-proxy-manager">Restart</button></div></div>
+            <div class="list-row"><div><span class="row-title">nextcloud</span><span class="row-meta">Up 6 days - 3.1% CPU - 612 MB - update available</span></div><div class="row-actions"><span class="tag warn">Update</span><button class="mini-action" data-action="Update" data-target="nextcloud">Review</button></div></div>
+            <div class="list-row"><div><span class="row-title">postgres</span><span class="row-meta">Up 6 days - 1.4% CPU - 288 MB</span></div><div class="row-actions"><span class="row-value ok">Healthy</span><button class="mini-action" data-action="Restart" data-target="postgres">Restart</button></div></div>
+            <div class="list-row"><div><span class="row-title">ollama</span><span class="row-meta">Exited (0) 18 minutes ago</span></div><div class="row-actions"><span class="row-value bad">Stopped</span><button class="mini-action" data-action="Start" data-target="ollama">Start</button></div></div>
+          </div>
+          <footer class="card-footer"><span><strong>1</strong> update available</span><a href="#activity">View all 10</a></footer>
+        </div>
+      </article>
+
+      <article class="card span-3" id="alerts" data-title="Alerts warnings critical active" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">Needs attention</h2><span class="card-subtitle">Ordered by severity and age</span></div>
+            <div class="card-tools"><span class="status bad">3 active</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="alert-item"><div class="alert-top"><span class="tag bad">Critical</span><span class="alert-title">ollama stopped</span><span class="alert-time">18m</span></div><p>Unexpected container exit on Cosmos. Last exit code was 0.</p><a href="#docker">Inspect container</a></div>
+          <div class="alert-item"><div class="alert-top"><span class="tag warn">Warning</span><span class="alert-title">Array above 85%</span><span class="alert-time">2h</span></div><p>Unraid array reached 87.3%. Critical threshold is 95%.</p><a href="#storage">View storage</a></div>
+          <div class="alert-item"><div class="alert-top"><span class="tag warn">Warning</span><span class="alert-title">Backup storage 84%</span><span class="alert-time">4h</span></div><p>pbs-main is nearing the 90% warning threshold.</p><a href="#proxmox">View datastore</a></div>
+          <footer class="card-footer"><span><strong>2</strong> notifications sent</span><button class="mini-action" id="open-alerts-card">Alert centre</button></footer>
+        </div>
+      </article>
+
+      <article class="card span-4" id="network" data-title="NetFlow top talkers network flows source destination" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">Network flows</h2><span class="card-subtitle">Top talkers - last 60 minutes</span></div>
+            <div class="card-tools"><span class="status ok">Collecting</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Source</th><th>Destination</th><th>Service</th><th class="num">Traffic</th></tr></thead>
+              <tbody>
+                <tr><td>192.168.88.10</td><td>172.245.x.x</td><td>HTTPS</td><td class="num">18.4 GB</td></tr>
+                <tr><td>192.168.88.73</td><td>192.168.88.10</td><td>SMB</td><td class="num">11.8 GB</td></tr>
+                <tr><td>192.168.88.8</td><td>192.168.88.3</td><td>HTTPS</td><td class="num">6.2 GB</td></tr>
+                <tr><td>192.168.88.21</td><td>203.0.113.20</td><td>RTSP</td><td class="num">4.7 GB</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <footer class="card-footer"><span><strong>IPv4 + IPv6</strong></span><span>Egress only</span><a href="#opnsense">OPNsense Insight</a></footer>
+        </div>
+      </article>
+
+      <article class="card span-3" id="storage" data-title="Storage pools disks parity shares open files" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">Storage</h2><span class="card-subtitle">Array, pools and datastores</span></div>
+            <div class="card-tools"><span class="status warn">85% used</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="donut-row">
+            <div class="donut"><span>87%</span></div>
+            <div><span class="metric-label">Unraid array</span><div class="metric-value small">38.2 / 43.8 TB</div><span class="metric-note">5.6 TB free</span></div>
+          </div>
+          <div class="bar-row"><span class="bar-label">Cache</span><span class="bar-value">68%</span><div class="track"><span class="fill" style="width:68%"></span></div></div>
+          <div class="bar-row"><span class="bar-label">PBS</span><span class="bar-value warn">84%</span><div class="track"><span class="fill warn" style="width:84%"></span></div></div>
+          <div class="list" style="margin-top:12px">
+            <div class="list-row"><div><span class="row-title">disk3</span><span class="row-meta">SMART OK - 7200 rpm</span></div><span class="row-value warn">47°C</span></div>
+            <div class="list-row"><div><span class="row-title">Open files</span><span class="row-meta">Apps, Media, Backup shares</span></div><a class="row-value" href="#unraid">7 files</a></div>
+          </div>
+          <footer class="card-footer"><span>Parity <strong>Valid</strong></span><a href="#unraid">Disk details</a></footer>
+        </div>
+      </article>
+
+      <article class="card span-3" id="homeassistant" data-title="Home Assistant entities sensors people lights" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">Home Assistant</h2><span class="card-subtitle">Read-only entity telemetry</span></div>
+            <div class="card-tools"><span class="status ok">Connected</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="metric-row" style="margin-bottom:12px">
+            <div class="metric"><span class="metric-label">Entities</span><span class="metric-value small">486</span></div>
+            <div class="metric"><span class="metric-label">Unavailable</span><span class="metric-value small warn">7</span></div>
+            <div class="metric"><span class="metric-label">People home</span><span class="metric-value small">3</span></div>
+          </div>
+          <div class="entity-grid">
+            <div class="entity"><span class="entity-name">Living room</span><span class="entity-value">22.4°C</span></div>
+            <div class="entity"><span class="entity-name">Lights on</span><span class="entity-value">8</span></div>
+            <div class="entity"><span class="entity-name">Outside</span><span class="entity-value">11.8°C</span></div>
+            <div class="entity"><span class="entity-name">Power</span><span class="entity-value">642 W</span></div>
+          </div>
+          <footer class="card-footer"><span>WebSocket <strong>Live</strong></span><a href="#homeassistant">Select entities</a></footer>
+        </div>
+      </article>
+
+      <article class="card span-2" id="adguard" data-title="AdGuard DNS queries blocked clients" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">AdGuard</h2><span class="card-subtitle">Protection enabled</span></div>
+            <div class="card-tools"><span class="status ok">DNS OK</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="hero-metric"><span class="metric-number">18.7%</span><span class="metric-unit">blocked</span></div>
+          <div class="bar-row"><span class="bar-label">Queries</span><span class="bar-value">42.8k</span><div class="track"><span class="fill" style="width:81.3%"></span></div></div>
+          <div class="bar-row"><span class="bar-label">Blocked</span><span class="bar-value">8.0k</span><div class="track"><span class="fill" style="width:18.7%"></span></div></div>
+          <div class="list" style="margin-top:12px">
+            <div class="list-row"><div><span class="row-title">Top client</span><span class="row-meta">192.168.88.73</span></div><span class="row-value">6.2k</span></div>
+            <div class="list-row"><div><span class="row-title">Upstream</span><span class="row-meta">Median response</span></div><span class="row-value ok">14 ms</span></div>
+          </div>
+          <footer class="card-footer"><a href="#adguard">DNS details</a></footer>
+        </div>
+      </article>
+
+      <article class="card span-4" id="frigate" data-title="Frigate detection events recordings camera health" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">Frigate events</h2><span class="card-subtitle">4 cameras - 14 detections today</span></div>
+            <div class="card-tools"><span class="status ok">Healthy</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="event-grid">
+            <div class="event-thumb"><span class="event-kind">Sample event</span><div><span>Person - front door</span><small>91% - 09:42</small></div></div>
+            <div class="event-thumb"><span class="event-kind">Sample event</span><div><span>Car - driveway</span><small>88% - 09:36</small></div></div>
+            <div class="event-thumb"><span class="event-kind">Sample event</span><div><span>Cat - garden</span><small>74% - 09:18</small></div></div>
+            <div class="event-thumb"><span class="event-kind">Sample event</span><div><span>Person - garage</span><small>69% - 08:57</small></div></div>
+          </div>
+          <div class="bar-row"><span class="bar-label">Recording storage</span><span class="bar-value">71%</span><div class="track"><span class="fill" style="width:71%"></span></div></div>
+          <footer class="card-footer"><span><strong>1.4 TB</strong> recordings</span><a href="#cameras">All events</a></footer>
+        </div>
+      </article>
+
+      <article class="card span-8" id="cameras" data-title="Live cameras Frigate streams snapshots" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">Cameras</h2><span class="card-subtitle">4 cameras online - 3 preview slots shown</span></div>
+            <div class="card-tools"><span class="status ok">4 online</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="camera-grid">
+            <div class="camera-frame"><span class="camera-label">Front door</span><span class="live-label">LIVE</span><div class="camera-copy"><span>Sample stream preview</span><small>H.264 - MSE</small></div></div>
+            <div class="camera-frame"><span class="camera-label">Driveway</span><span class="live-label">LIVE</span><div class="camera-copy"><span>Sample stream preview</span><small>H.264 - MSE</small></div></div>
+            <div class="camera-frame"><span class="camera-label">Garden</span><span class="live-label">LIVE</span><div class="camera-copy"><span>Sample stream preview</span><small>H.264 - MSE</small></div></div>
+          </div>
+          <footer class="card-footer"><span>Detector <strong>18 ms</strong></span><span>Skipped FPS <strong>0.2</strong></span><a href="#frigate">Frigate UI</a></footer>
+        </div>
+      </article>
+
+      <article class="card span-4" id="activity" data-title="Activity tasks jobs backups snapshots action log" draggable="false" tabindex="0">
+        <div class="card-inner">
+          <header class="card-header">
+            <div class="card-heading"><h2 class="card-title">Activity</h2><span class="card-subtitle">Audited actions and remote tasks</span></div>
+            <div class="card-tools"><span class="status ok">No failures</span><span class="drag-handle" aria-hidden="true">::</span></div>
+          </header>
+          <div class="job"><div class="job-head"><span class="tag ok">Success</span><span class="job-name">Snapshot - homeassistant</span></div><p>Proxmox task completed - 09:31 - admin</p></div>
+          <div class="job"><div class="job-head"><span class="tag ok">Success</span><span class="job-name">Restart - nginx-proxy-manager</span></div><p>Container healthy after 8 seconds - 09:18 - admin</p></div>
+          <div class="job"><div class="job-head"><span class="tag warn">Running</span><span class="job-name">Backup - pbs-main</span></div><p>UPID tracked - 64% complete - started 09:05</p></div>
+          <div class="job"><div class="job-head"><span class="tag">Refused</span><span class="job-name">Step-up expired</span></div><p>No remote action sent - 08:52 - audit logged</p></div>
+          <footer class="card-footer"><a href="#activity">Full action log</a></footer>
+        </div>
+      </article>
+    </div>
+    <div class="empty-state" id="empty" hidden>No widgets match this search.</div>
+  </main>
+
+  <dialog class="action-dialog" id="action-dialog" aria-labelledby="action-title">
+    <div class="dialog-head">
+      <div><h2 id="action-title">Restart container?</h2><p id="action-target">nginx-proxy-manager on Cosmos</p></div>
+      <button class="icon-button dialog-close" type="button" data-close="action-dialog" aria-label="Close dialog">Close</button>
+    </div>
+    <div class="dialog-body">
+      <div class="impact" id="action-impact">This briefly interrupts the service. The action is audited and its health is checked afterwards.</div>
+      <strong>Control step-up required</strong>
+      <p>Enter your dashboard password and TOTP, if enabled. This grants control permission for 5 minutes.</p>
+      <div class="field">
+        <label for="demo-password">Password field preview</label>
+        <input id="demo-password" type="password" value="mockup-not-real" readonly aria-describedby="password-help">
+        <small id="password-help">Disabled for your safety. Do not enter a real password in this mockup.</small>
+      </div>
+      <label class="check"><input type="checkbox" id="action-confirm"><span>I understand the impact and want to continue with this simulated action.</span></label>
+    </div>
+    <div class="dialog-actions">
+      <button class="button" type="button" data-close="action-dialog">Cancel</button>
+      <button class="button primary" type="button" id="run-action" disabled>Run demo action</button>
+    </div>
+  </dialog>
+
+  <dialog class="alerts-dialog" id="alerts-dialog" aria-labelledby="alerts-title">
+    <div class="dialog-head">
+      <div><h2 id="alerts-title">Alert centre</h2><p>Active, acknowledged and recovered infrastructure alerts</p></div>
+      <button class="icon-button dialog-close" type="button" data-close="alerts-dialog" aria-label="Close alerts">Close</button>
+    </div>
+    <div class="dialog-body">
+      <div class="filter-row" role="group" aria-label="Filter alerts">
+        <button class="filter active" type="button" data-filter="all">All 3</button>
+        <button class="filter" type="button" data-filter="critical">Critical 1</button>
+        <button class="filter" type="button" data-filter="warning">Warning 2</button>
+        <button class="filter" type="button" data-filter="acknowledged">Acknowledged</button>
+      </div>
+      <div id="alert-list">
+        <div class="alert-item" data-severity="critical"><div class="alert-top"><span class="tag bad">Critical</span><span class="alert-title">ollama stopped on Cosmos</span><span class="alert-time">18m</span></div><p>First seen 09:24. Discord and Telegram delivered. Recovery requires a healthy container for 2 polls.</p><button class="mini-action acknowledge">Acknowledge</button> <a href="#docker" class="close-alerts-link">Inspect container</a></div>
+        <div class="alert-item" data-severity="warning"><div class="alert-top"><span class="tag warn">Warning</span><span class="alert-title">Unraid array above 85%</span><span class="alert-time">2h</span></div><p>Current value 87.3%. Critical threshold 95%. Notification delivered once, not repeated.</p><button class="mini-action acknowledge">Acknowledge</button> <a href="#storage" class="close-alerts-link">View storage</a></div>
+        <div class="alert-item" data-severity="warning"><div class="alert-top"><span class="tag warn">Warning</span><span class="alert-title">pbs-main datastore at 84%</span><span class="alert-time">4h</span></div><p>Approaching the 90% warning threshold. No notification sent yet.</p><button class="mini-action acknowledge">Acknowledge</button> <a href="#proxmox" class="close-alerts-link">View datastore</a></div>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script>
+    (() => {
+      const $ = (selector, root = document) => root.querySelector(selector)
+      const $$ = (selector, root = document) => [...root.querySelectorAll(selector)]
+      const toast = $('#toast')
+      let toastTimer
+      const notify = (message) => {
+        clearTimeout(toastTimer)
+        toast.textContent = message
+        toast.hidden = false
+        toastTimer = setTimeout(() => { toast.hidden = true }, 4200)
+      }
+
+      // Theme preview, persisted only in this browser.
+      const themeButton = $('#theme-toggle')
+      const setTheme = (theme) => {
+        document.documentElement.dataset.theme = theme
+        themeButton.textContent = theme === 'dark' ? 'Light' : 'Dark'
+        themeButton.setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`)
+        localStorage.setItem('homelabOpsMockTheme', theme)
+      }
+      setTheme(localStorage.getItem('homelabOpsMockTheme') || 'dark')
+      themeButton.addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'))
+
+      // Widget search and keyboard focus.
+      const search = $('#search')
+      const filterCards = () => {
+        const needle = search.value.trim().toLowerCase()
+        let visible = 0
+        $$('.card', $('#dashboard')).forEach(card => {
+          const match = !needle || `${card.dataset.title} ${card.textContent}`.toLowerCase().includes(needle)
+          card.hidden = !match
+          if (match) visible += 1
+        })
+        $('#empty').hidden = visible !== 0
+      }
+      search.addEventListener('input', filterCards)
+      document.addEventListener('keydown', event => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+          event.preventDefault()
+          search.focus()
+          search.select()
+        }
+        if (event.key === 'Escape') {
+          if (document.activeElement === search) search.blur()
+        }
+      })
+
+      // Simulated refresh state.
+      $('#refresh').addEventListener('click', async () => {
+        const button = $('#refresh')
+        button.disabled = true
+        button.textContent = 'Refreshing'
+        $('#freshness').textContent = 'reading sample adapters'
+        await new Promise(resolve => setTimeout(resolve, 650))
+        button.disabled = false
+        button.textContent = 'Refresh'
+        $('#freshness').textContent = 'updated just now'
+        notify('Sample widgets refreshed. No remote systems were contacted.')
+      })
+
+      // Card arrangement. This changes only the static mockup and local browser storage.
+      const dashboard = $('#dashboard')
+      const editButton = $('#edit-layout')
+      const defaultOrder = $$('.card', dashboard).map(card => card.id)
+      const saveOrder = () => localStorage.setItem('homelabOpsMockLayout', JSON.stringify($$('.card', dashboard).map(card => card.id)))
+      const savedOrder = JSON.parse(localStorage.getItem('homelabOpsMockLayout') || 'null')
+      if (Array.isArray(savedOrder)) {
+        savedOrder.forEach(id => {
+          const card = document.getElementById(id)
+          if (card) dashboard.appendChild(card)
+        })
+      }
+      let dragged = null
+      $$('.card', dashboard).forEach(card => {
+        card.addEventListener('dragstart', event => {
+          dragged = card
+          card.classList.add('dragging')
+          event.dataTransfer.effectAllowed = 'move'
+        })
+        card.addEventListener('dragend', () => {
+          card.classList.remove('dragging')
+          dragged = null
+          saveOrder()
+        })
+        card.addEventListener('dragover', event => {
+          if (!dragged || dragged === card) return
+          event.preventDefault()
+          const rect = card.getBoundingClientRect()
+          const after = event.clientY > rect.top + rect.height / 2
+          card.parentNode.insertBefore(dragged, after ? card.nextSibling : card)
+        })
+      })
+      editButton.addEventListener('click', () => {
+        const editing = !document.body.classList.contains('editing')
+        document.body.classList.toggle('editing', editing)
+        editButton.setAttribute('aria-pressed', String(editing))
+        editButton.textContent = editing ? 'Done editing' : 'Edit layout'
+        $$('.card', dashboard).forEach(card => { card.draggable = editing })
+        if (!editing) saveOrder()
+      })
+      $('#reset-layout').addEventListener('click', () => {
+        defaultOrder.forEach(id => dashboard.appendChild(document.getElementById(id)))
+        localStorage.removeItem('homelabOpsMockLayout')
+        notify('Default sample layout restored.')
+      })
+
+      // Safe action interaction. The password field is read-only and never submitted.
+      const actionDialog = $('#action-dialog')
+      const actionConfirm = $('#action-confirm')
+      const runAction = $('#run-action')
+      let selectedAction = 'Restart'
+      let selectedTarget = ''
+      $$('.mini-action[data-action]').forEach(button => {
+        button.addEventListener('click', () => {
+          selectedAction = button.dataset.action
+          selectedTarget = button.dataset.target
+          $('#action-title').textContent = `${selectedAction} ${selectedTarget.includes('homeassistant') ? 'guest' : 'container'}?`
+          $('#action-target').textContent = `${selectedTarget} on Cosmos`
+          $('#action-impact').textContent = selectedAction === 'Update'
+            ? 'A new image is pulled and a replacement is health checked. The old container is restored if verification fails.'
+            : selectedAction === 'Start'
+              ? 'The stopped container is started and its reported health is checked before the job completes.'
+              : 'This briefly interrupts the service. The action is audited and its health is checked afterwards.'
+          actionConfirm.checked = false
+          runAction.disabled = true
+          actionDialog.showModal()
+        })
+      })
+      actionConfirm.addEventListener('change', () => { runAction.disabled = !actionConfirm.checked })
+      runAction.addEventListener('click', async () => {
+        runAction.disabled = true
+        runAction.textContent = 'Running demo'
+        await new Promise(resolve => setTimeout(resolve, 500))
+        actionDialog.close()
+        runAction.textContent = 'Run demo action'
+        notify(`Demo: ${selectedAction.toLowerCase()} recorded for ${selectedTarget}. No real action was sent.`)
+      })
+
+      // Alert centre interactions.
+      const alertsDialog = $('#alerts-dialog')
+      const openAlerts = () => alertsDialog.showModal()
+      $('#open-alerts').addEventListener('click', openAlerts)
+      $('#open-alerts-card').addEventListener('click', openAlerts)
+      $('#context-alert').addEventListener('click', openAlerts)
+      $$('[data-close]').forEach(button => button.addEventListener('click', () => document.getElementById(button.dataset.close).close()))
+      $$('.close-alerts-link').forEach(link => link.addEventListener('click', () => alertsDialog.close()))
+      $$('.filter').forEach(button => {
+        button.addEventListener('click', () => {
+          $$('.filter').forEach(filter => filter.classList.remove('active'))
+          button.classList.add('active')
+          const filter = button.dataset.filter
+          $$('#alert-list .alert-item').forEach(item => {
+            item.hidden = filter === 'acknowledged' ? !item.dataset.acknowledged : filter !== 'all' && item.dataset.severity !== filter
+          })
+        })
+      })
+      $$('.acknowledge').forEach(button => {
+        button.addEventListener('click', () => {
+          const item = button.closest('.alert-item')
+          item.dataset.acknowledged = 'true'
+          button.textContent = 'Acknowledged'
+          button.disabled = true
+          notify('Alert acknowledged in this mockup. The remote issue is unchanged.')
+        })
+      })
+      ;[actionDialog, alertsDialog].forEach(dialog => {
+        dialog.addEventListener('click', event => {
+          const rect = dialog.getBoundingClientRect()
+          if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close()
+        })
+      })
+    })()
+  </script>
+</body>
+</html>
