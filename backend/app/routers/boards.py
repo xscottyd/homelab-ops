@@ -29,11 +29,22 @@ from ..deps import (
     require_integration,
     usable_token,
 )
-from ..models import Board, BoardShare, KioskToken, Page, Role, User, Widget, utcnow
+from ..models import (
+    Board,
+    BoardShare,
+    DashboardPreference,
+    KioskToken,
+    Page,
+    Role,
+    User,
+    Widget,
+    utcnow,
+)
 from ..schemas import (
     BoardCreate,
     BoardOrder,
     BoardPatch,
+    DashboardPreferenceBody,
     EditYamlBody,
     GridBody,
     ImportBody,
@@ -117,6 +128,86 @@ def get_board(slug: str, request: Request, user: OptionalUser, db: DbSession) ->
     if kiosk is not None and kiosk.board_id == board.id:
         view["kiosk"] = _kiosk_settings(kiosk)
     return view
+
+
+def _preference_for(db: DbSession, board_id: int, user_id: int) -> DashboardPreference | None:
+    return db.scalar(
+        select(DashboardPreference).where(
+            DashboardPreference.board_id == board_id,
+            DashboardPreference.user_id == user_id,
+        )
+    )
+
+
+def _preference_view(preference: DashboardPreference | None, board: Board) -> dict:
+    """Normalise old rows against pages added or removed since they were saved.
+
+    Hidden is navigation, never authorisation. If an old row would hide every
+    page, reveal the navigation rather than leaving the account with no way back.
+    """
+    page_ids = [page.id for page in sorted(board.pages, key=lambda page: (page.position, page.id))]
+    known = set(page_ids)
+    stored_order = list(preference.page_order or []) if preference else []
+    order = [page_id for page_id in stored_order if page_id in known]
+    order.extend(page_id for page_id in page_ids if page_id not in order)
+    stored_hidden = set(preference.hidden_pages or []) if preference else set()
+    hidden = stored_hidden & known
+    visible = [page_id for page_id in order if page_id not in hidden]
+    if not visible and order:
+        hidden = set()
+        visible = list(order)
+    landing = preference.landing_page_id if preference else None
+    if landing not in visible:
+        landing = visible[0] if visible else None
+    layout = preference.overview_layout if preference else "signal"
+    if layout not in {"focus", "signal", "topology"}:
+        layout = "signal"
+    return {
+        "overview_layout": layout,
+        "page_order": order,
+        "hidden_pages": [page_id for page_id in order if page_id in hidden],
+        "landing_page_id": landing,
+    }
+
+
+@router.get("/boards/{slug}/preferences", summary="Read my dashboard layout and page navigation")
+def get_dashboard_preferences(slug: str, user: CurrentUser, db: DbSession) -> dict:
+    board, _ = board_for_viewer(db, slug, user, None)
+    return _preference_view(_preference_for(db, board.id, user.id), board)
+
+
+@router.put("/boards/{slug}/preferences", summary="Save my dashboard layout and page navigation")
+def put_dashboard_preferences(
+    slug: str, body: DashboardPreferenceBody, user: CurrentUser, db: DbSession
+) -> dict:
+    board, _ = board_for_viewer(db, slug, user, None)
+    known = {page.id for page in board.pages}
+    if len(body.page_order) != len(known) or set(body.page_order) != known:
+        raise error("bad_page_order", "Name every page of this board once, and no other.")
+    hidden = set(body.hidden_pages)
+    if len(hidden) != len(body.hidden_pages) or not hidden <= known:
+        raise error("bad_hidden_pages", "Hidden pages must be distinct pages of this board.")
+    visible = [page_id for page_id in body.page_order if page_id not in hidden]
+    if not visible:
+        raise error("last_visible_page", "Keep at least one page visible.")
+    landing = body.landing_page_id
+    if landing is not None and landing not in known:
+        raise error("bad_landing_page", "The landing page does not belong to this board.")
+    if landing is not None and landing in hidden:
+        raise error("hidden_landing_page", "The landing page must be visible.")
+    if landing is None:
+        landing = visible[0]
+
+    preference = _preference_for(db, board.id, user.id)
+    if preference is None:
+        preference = DashboardPreference(user_id=user.id, board_id=board.id)
+        db.add(preference)
+    preference.overview_layout = body.overview_layout
+    preference.page_order = body.page_order
+    preference.hidden_pages = body.hidden_pages
+    preference.landing_page_id = landing
+    db.commit()
+    return _preference_view(preference, board)
 
 
 def _kiosk_settings(kiosk: KioskToken) -> dict:

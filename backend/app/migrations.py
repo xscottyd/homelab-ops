@@ -295,6 +295,15 @@ def _maintenance_plans(connection: Connection) -> None:
     _add_column(connection, "maintenance", "plan_id", "INTEGER REFERENCES maintenance_plans(id) ON DELETE SET NULL")
 
 
+def _dashboard_preferences_table(connection: Connection) -> None:
+    """One row per account and board for layout, page order, hidden pages and landing.
+
+    A fresh database gets the table from ``create_all``; this adds it to an
+    installation that is already running.
+    """
+    Base.metadata.tables["dashboard_preferences"].create(bind=connection, checkfirst=True)
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[Connection], None]]] = [
     # (version, description, function). Version 1 is create_all.
     (2, "Nexview widgets get the bundled Nexview logo", _nexview_logo),
@@ -330,6 +339,7 @@ MIGRATIONS: list[tuple[int, str, Callable[[Connection], None]]] = [
     # ⚠️ The number is settled when skins come to main: a fix there may take 32 first (notes/skins-konzept).
     (32, "Skins, and a skin of one's own for every account", _skins),
     (33, "Maintenance can come back every week", _maintenance_plans),
+    (34, "Each account can arrange its dashboard pages", _dashboard_preferences_table),
 ]
 
 

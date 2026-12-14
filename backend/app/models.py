@@ -356,6 +356,38 @@ class Page(Base):
     )
 
 
+class DashboardPreference(Base):
+    """One account's view of one board: layout, page order, hidden pages, landing.
+
+    These are navigation preferences, never authorisation: a hidden page is
+    still reachable by its own address. One row per person and board, so two
+    people looking at the same board can arrange their own way without moving
+    the board's global ``Page.position``.
+    """
+
+    __tablename__ = "dashboard_preferences"
+    __table_args__ = (
+        UniqueConstraint("user_id", "board_id"),
+        Index("ix_dashboard_preferences_user_board", "user_id", "board_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    board_id: Mapped[int] = mapped_column(ForeignKey("boards.id", ondelete="CASCADE"), index=True)
+    #: "focus", "signal" (the default) or "topology" for the overview layout.
+    overview_layout: Mapped[str] = mapped_column(String(16), default="signal", server_default="signal")
+    #: Page numbers in the order this account wants its navigation.
+    page_order: Mapped[list[Any]] = mapped_column(JSON, default=list, server_default="[]")
+    #: Page numbers hidden from this account's navigation.
+    hidden_pages: Mapped[list[Any]] = mapped_column(JSON, default=list, server_default="[]")
+    #: The page shown when the board is opened without one, if it is visible.
+    landing_page_id: Mapped[int | None] = mapped_column(
+        ForeignKey("pages.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(Utc(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(Utc(), default=utcnow, onupdate=utcnow)
+
+
 class Integration(Base):
     __tablename__ = "integrations"
 

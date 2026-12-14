@@ -147,12 +147,28 @@ class PageOrder(BaseModel):
     ids: list[int] = Field(default_factory=list, max_length=200)
 
 
+class DashboardPreferenceBody(BaseModel):
+    """One account's view of one board, sent back whole.
+
+    Every current page once in ``page_order``; hidden page numbers follow the
+    same board. A hidden landing page is rejected, and the last visible page
+    cannot be hidden.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    overview_layout: Literal["focus", "signal", "topology"] = "signal"
+    page_order: list[int] = Field(default_factory=list, max_length=200)
+    hidden_pages: list[int] = Field(default_factory=list, max_length=200)
+    landing_page_id: int | None = None
+
+
 class PageCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     icon: str = Field(default="", max_length=80)
     #: "topology" is a network plan of one UniFi connection, "home" a surface
-    #: of controls of one Home Assistant connection.
-    kind: Literal["cards", "topology", "home"] = "cards"
+    #: of controls of one Home Assistant connection, "ops" the homelab Overview.
+    kind: Literal["cards", "topology", "home", "ops"] = "cards"
     integration_id: int | None = None
     #: Topology only: every network device at once, or only the gateway.
     start: Literal["all", "empty"] = "all"
