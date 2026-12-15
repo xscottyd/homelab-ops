@@ -137,6 +137,7 @@ GUESTS_MAY_CHANGE: dict[str, str] = {
     "POST /api/v1/auth/reset": "the same link, redeemed",
     "POST /api/v1/kiosk/session": "a wall display at the door",
     "PATCH /api/v1/auth/me": "own display name, language and theme",
+    "PUT /api/v1/boards/{slug}/preferences": "own navigation and Overview layout; no board content or access changes",
     "POST /api/v1/auth/password": "own password",
     "POST /api/v1/auth/me/avatar": "own picture",
     "DELETE /api/v1/auth/me/avatar": "own picture",

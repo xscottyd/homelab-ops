@@ -74,7 +74,6 @@ def test_page_order_hidden_pages_and_landing_are_validated(client: TestClient) -
         _body(ids, hidden_pages=[ids[0], ids[0]]),
         _body(ids, hidden_pages=[foreign[0]]),
         _body(ids, hidden_pages=ids),
-        _body(ids, hidden_pages=[ids[0]], landing_page_id=ids[0]),
         _body(ids, landing_page_id=foreign[0]),
         _body(ids, overview_layout="invented"),
         {**_body(ids), "invented": True},
@@ -83,6 +82,18 @@ def test_page_order_hidden_pages_and_landing_are_validated(client: TestClient) -
         answer = client.put(f"/api/v1/boards/{board['slug']}/preferences", json=body, headers=CSRF)
         assert answer.status_code in (400, 422), (body, answer.text)
     assert client.get(f"/api/v1/boards/{board['slug']}/preferences").json() == _body(ids)
+
+
+def test_a_hidden_landing_page_falls_back_to_the_first_visible_page(client: TestClient) -> None:
+    setup_admin(client)
+    board, ids = _pages(client)
+    answer = client.put(
+        f"/api/v1/boards/{board['slug']}/preferences",
+        json=_body(ids, hidden_pages=[ids[0]], landing_page_id=ids[0]),
+        headers=CSRF,
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.json() == _body(ids, hidden_pages=[ids[0]], landing_page_id=ids[1])
 
 
 def test_a_viewer_has_private_preferences_without_edit_permission(client: TestClient) -> None:

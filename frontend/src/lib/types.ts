@@ -209,8 +209,8 @@ export interface PageView {
   /** What the server counted up to. Sent back when an arrangement is saved. */
   layout_version?: number
   widgets: WidgetView[]
-  /** "topology": a network plan instead of cards (components/topology); "home": a surface of Home Assistant controls (components/home). */
-  kind?: 'cards' | 'topology' | 'home'
+  /** "topology": a network plan; "home": HA controls; "ops": the composed homelab Overview. */
+  kind?: 'cards' | 'topology' | 'home' | 'ops'
   topology?: { integration_id: number | null } | null
   home?: { integration_id: number | null } | null
   /** Card pages: the column beside the grid (lib/holding). */

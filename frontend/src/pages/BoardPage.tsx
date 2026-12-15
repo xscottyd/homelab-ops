@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, FoldVertical, House, LayoutGrid, Network, Plus, Redo2, Settings2, Undo2 } from 'lucide-react'
+import { Check, FoldVertical, House, LayoutDashboard, LayoutGrid, Network, Plus, Redo2, Settings2, Undo2 } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { ApiError, get, patch, post, put } from '../api/client'
-import type { BoardSummary, BoardWithLive, Integration } from '../api/types'
+import type { BoardSummary, BoardWithLive, DashboardPreferences, Integration } from '../api/types'
 import { ActionSheet, type PendingAction } from '../components/ActionSheet'
 import { BackgroundLayer } from '../components/BackgroundLayer'
 import { BoardGrid, type Place } from '../components/BoardGrid'
@@ -13,6 +13,7 @@ import { BoardSettingsSheet } from '../components/BoardSettingsSheet'
 import type { MoveTarget } from '../components/CardMenu'
 import { CommandPalette } from '../components/CommandPalette'
 import { DemoNotice } from '../components/DemoNotice'
+import { DashboardPreferencesSheet } from '../components/DashboardPreferencesSheet'
 import { MobileTabBar } from '../components/MobileTabBar'
 import { NoticeDrawer } from '../components/NoticeDrawer'
 import { TopBar } from '../components/TopBar'
@@ -35,6 +36,7 @@ import { pageAfter, useSwipe } from '../lib/swipe'
 import type { Action, Breakpoint, LayoutItem, WidgetView } from '../lib/types'
 import { withNews, type HomeAnswer } from '../lib/home'
 import { homeBoardPath } from '../lib/homeBoard'
+import { normalisePreferences, visiblePages } from '../lib/dashboardPreferences'
 import { useAuth } from '../stores/auth'
 import { anyCardDown } from '../lib/cardStatus'
 import { domainsOf, useShowcase } from '../lib/showcase'
@@ -57,6 +59,7 @@ import { usePlayer } from '../stores/player'
  */
 const WhatsNewDialog = lazy(() => import('../components/WhatsNewDialog').then((module) => ({ default: module.WhatsNewDialog })))
 const TopologyPage = lazy(() => import('../components/topology/TopologyPage').then((module) => ({ default: module.TopologyPage })))
+const OpsPage = lazy(() => import('../components/ops/OpsPage').then((module) => ({ default: module.OpsPage })))
 
 const EDIT_HINT_SEEN = 'nexdeck.editHintSeen'
 
@@ -93,6 +96,7 @@ export function BoardPage() {
   const [libraryQuery, setLibraryQuery] = useState('')
   const [settingsFor, setSettingsFor] = useState<number | null>(null)
   const [boardSettings, setBoardSettings] = useState(false)
+  const [dashboardSettings, setDashboardSettings] = useState(false)
   const [palette, setPalette] = useState(false)
   // `values` holds what the sheet has had picked or typed for the blanks the
   // action left; the action itself stays as the card offered it.
@@ -101,7 +105,7 @@ export function BoardPage() {
   const [removing, setRemoving] = useState<number | null>(null)
   const [newPage, setNewPage] = useState(false)
   const [newPageName, setNewPageName] = useState('')
-  const [newPageKind, setNewPageKind] = useState<'cards' | 'topology' | 'home'>('cards')
+  const [newPageKind, setNewPageKind] = useState<'cards' | 'topology' | 'home' | 'ops'>('cards')
   const [newPageConnection, setNewPageConnection] = useState<number | null>(null)
   const [newPageStart, setNewPageStart] = useState<'all' | 'empty'>('all')
   // Only to offer a topology page when adding one: that needs a UniFi connection this person may use.
@@ -121,7 +125,17 @@ export function BoardPage() {
 
   const data = board.data
   const pages = useMemo(() => data?.pages ?? [], [data])
-  const activePage = pages.find((p) => p.slug === pageSlug) ?? pages[0]
+  const hasOpsPage = pages.some((page) => page.kind === 'ops')
+  const dashboardPreferences = useQuery({
+    queryKey: ['dashboard-preferences', slug],
+    queryFn: () => get<DashboardPreferences>(`/boards/${slug}/preferences`),
+    enabled: Boolean(slug && user && hasOpsPage),
+    staleTime: 60_000,
+  })
+  const preferences = useMemo(() => normalisePreferences(pages, dashboardPreferences.data), [pages, dashboardPreferences.data])
+  const navigationPages = useMemo(() => visiblePages(pages, preferences), [pages, preferences])
+  const landingPage = !pageSlug ? navigationPages.find((page) => page.id === preferences.landing_page_id) ?? navigationPages[0] : undefined
+  const activePage = pages.find((p) => p.slug === pageSlug) ?? landingPage ?? pages[0]
   const canEdit = data ? ['edit', 'act', 'owner'].includes(data.permission) && !data.provisioned : false
   const canAct = data ? ['act', 'owner'].includes(data.permission) : false
   const settings = previewSettings ?? data?.settings ?? {}
@@ -374,7 +388,7 @@ export function BoardPage() {
 
   // The first time edit mode opens on cards, say how moving and resizing work.
   // A network plan and a home page have no corner to resize, so not there.
-  const cardPage = (activePage?.kind ?? 'cards') === 'cards'
+  const cardPage = ['cards', 'ops'].includes(activePage?.kind ?? 'cards')
   useEffect(() => {
     if (!editing || !cardPage) return
     try {
@@ -539,7 +553,7 @@ export function BoardPage() {
   const moveTargets = useMemo<MoveTarget[]>(() => {
     if (!data || !activePage) return []
     // A network plan or a home page holds no cards; the server refuses them there too.
-    const here: MoveTarget = { boardName: data.name, current: true, pages: pages.filter((p) => p.id !== activePage.id && (p.kind ?? 'cards') === 'cards').map((p) => ({ id: p.id, name: p.name })) }
+    const here: MoveTarget = { boardName: data.name, current: true, pages: pages.filter((p) => p.id !== activePage.id && ['cards', 'ops'].includes(p.kind ?? 'cards')).map((p) => ({ id: p.id, name: p.name })) }
     const elsewhere = (boards.data ?? [])
       .filter((entry) => entry.id !== data.id && !entry.provisioned && ['edit', 'act', 'owner'].includes(entry.permission))
       .map((entry) => ({ boardName: entry.name, current: false, pages: entry.pages.map((p) => ({ id: p.id, name: p.name })) }))
@@ -645,7 +659,7 @@ export function BoardPage() {
     <TopBar
       key="top-bar"
       boardName={data?.name ?? listed?.name ?? ''}
-      pages={pages.map((p) => ({ id: p.id, name: p.name }))}
+      pages={navigationPages.map((p) => ({ id: p.id, name: p.name }))}
       activePage={activePage?.id ?? -1}
       onPage={(id) => {
         const page = pages.find((p) => p.id === id)
@@ -658,6 +672,7 @@ export function BoardPage() {
       onNotices={() => openNotices(true)}
       onSearch={() => setPalette(true)}
       onBoards={() => setBoardSettings(true)}
+      onPreferences={hasOpsPage ? () => setDashboardSettings(true) : undefined}
       user={user}
       boards={menuBoards.map((b) => ({ id: b.id, name: b.name, slug: b.slug }))}
       onSwitchBoard={(boardSlug) => navigate(`/b/${boardSlug}`)}
@@ -677,7 +692,7 @@ export function BoardPage() {
         onNotices={() => openNotices(true)}
         onMenu={() => navigate('/settings')}
         unread={unread}
-        pages={pages.map((page) => ({ id: page.id, name: page.name, slug: page.slug }))}
+        pages={navigationPages.map((page) => ({ id: page.id, name: page.name, slug: page.slug }))}
         activePage={activePage?.slug}
         onPage={(pageSlug) => navigate(`/b/${slug}/${pageSlug}`)}
       />
@@ -686,17 +701,18 @@ export function BoardPage() {
 
   const topology = activePage?.kind === 'topology'
   const homePage = activePage?.kind === 'home'
+  const opsPage = activePage?.kind === 'ops'
 
   // On a phone a sideways swipe turns to the next page or the one before; not
   // while the board is arranged, where a finger moves cards. The first and the
   // last page are the ends: a swipe past them does nothing.
   const swipeArea = useRef<HTMLDivElement>(null)
-  useSwipe(swipeArea, !editing && pages.length > 1, (direction) => {
-    const next = pageAfter(pages, activePage?.id, direction)
+  useSwipe(swipeArea, !editing && navigationPages.length > 1, (direction) => {
+    const next = pageAfter(navigationPages, activePage?.id, direction)
     if (next) navigate(`/b/${slug}/${next.slug}`)
   })
 
-  if (board.isLoading) {
+  if (board.isLoading || (hasOpsPage && Boolean(user) && dashboardPreferences.isLoading)) {
     return (
       <div className="min-h-full">
         <BackgroundLayer />
@@ -735,7 +751,25 @@ export function BoardPage() {
     <div ref={swipeArea} className={`min-h-full ${topology ? 'pb-24 sm:pb-0' : editing ? 'pb-36 md:pb-28' : 'pb-24 md:pb-10'}`} data-board-page>
       <BackgroundLayer background={previewBackground ?? data.background} alarm={!editing && anyCardDown(widgets, liveData)} />
       {topBar}
-      {homePage ? (
+      {opsPage && !editing ? (
+        <main className={`${WIDTH_CLASS[boardWidth(settings)]} mx-auto px-3 sm:px-4 pt-4`}>
+          <div data-no-picture><DemoNotice admin={user?.role === 'admin'} /></div>
+          <Suspense fallback={<div className="flex items-center justify-center py-32"><Spinner /></div>}>
+            <OpsPage
+              key={activePage.id}
+              page={activePage}
+              layout={preferences.overview_layout}
+              widgets={widgets}
+              data={gridData}
+              series={liveSeries}
+              canAct={canAct}
+              onAction={onAction}
+              onRefresh={onRefresh}
+              onOpenPreferences={() => setDashboardSettings(true)}
+            />
+          </Suspense>
+        </main>
+      ) : homePage ? (
         <HomePage
           key={activePage.id}
           pageId={activePage.id}
@@ -887,6 +921,7 @@ export function BoardPage() {
       <WidgetSettingsSheet
         widget={activePage.widgets.find((w) => w.id === settingsFor) ?? null}
         pages={pages.map((p) => ({ id: p.id, name: p.name }))}
+        opsPage={opsPage}
         onPreview={setDraftWidget}
         onPreviewData={(id, preview) => setPreviewData((current) => nextPreview(current, id, preview))}
         onClose={closeWidgetSettings}
@@ -915,6 +950,20 @@ export function BoardPage() {
           setPreviewSettings(null)
         }}
         onChanged={() => void Promise.all([board.refetch(), boards.refetch()])}
+      />
+      <DashboardPreferencesSheet
+        open={dashboardSettings}
+        slug={slug}
+        pages={pages}
+        preferences={preferences}
+        onClose={() => setDashboardSettings(false)}
+        onSaved={(answer) => {
+          queryClient.setQueryData(['dashboard-preferences', slug], answer)
+          if (activePage && answer.hidden_pages.includes(activePage.id)) {
+            const destination = visiblePages(pages, answer)[0]
+            if (destination) navigate(`/b/${slug}/${destination.slug}`)
+          }
+        }}
       />
       <NoticeDrawer />
       <CommandPalette
@@ -989,13 +1038,14 @@ export function BoardPage() {
         footer={
           <button
             className="btn btn-accent"
-            disabled={!newPageName.trim() || (newPageKind !== 'cards' && newPageSources.length > 0 && !(newPageConnection ?? newPageSources[0]?.id))}
+            disabled={!newPageName.trim() || (!['cards', 'ops'].includes(newPageKind) && newPageSources.length > 0 && !(newPageConnection ?? newPageSources[0]?.id))}
             onClick={() => {
-              const kind = newPageSources.length > 0 ? newPageKind : 'cards'
+              const kind = newPageKind
               const connection = newPageConnection ?? newPageSources[0]?.id
               const body =
                 kind === 'topology' ? { name: newPageName.trim(), kind, integration_id: connection, start: newPageStart }
                 : kind === 'home' ? { name: newPageName.trim(), kind, integration_id: connection }
+                : kind === 'ops' ? { name: newPageName.trim(), kind }
                 : { name: newPageName.trim() }
               void post<BoardWithLive>(`/boards/${slug}/pages`, body)
                 .then((made) => {
@@ -1019,15 +1069,14 @@ export function BoardPage() {
           <input className="input" autoFocus aria-label={t('board.pageName')} value={newPageName} placeholder={t('board.pageName')} onChange={(e) => setNewPageName(e.target.value)} />
           {/* The button stays off without a name; say so instead of leaving a dead button. */}
           {!newPageName.trim() && <p className="text-xs text-muted -mt-1">{t('board.pageNameFirst')}</p>}
-          {/* ⚠️ Each kind is offered only with a connection of its own this person may use:
-              a plan reads a UniFi console's uplinks and port counters, a home page a Home Assistant. */}
-          {(unifis.length > 0 || hasses.length > 0) && (
-            <>
-              {/* One kind per row: three side by side in a dialog this wide broke every line after two words. */}
+          {/* Plans and home pages need their own connection; cards and Ops pages do not. */}
+          <>
+              {/* One kind per row keeps the labels readable in this narrow dialog. */}
               <div className="grid gap-2" role="radiogroup" aria-label={t('topology.kind')}>
                 {(
                   [
                     ['cards', LayoutGrid, t('topology.kindCards'), t('topology.kindCardsHelp'), true, ''],
+                    ['ops', LayoutDashboard, t('ops.pageKind', { defaultValue: 'Operations Overview' }), t('ops.pageKindHelp', { defaultValue: 'A Signal, Focus or Map composition over live widgets.' }), true, ''],
                     ['topology', Network, t('topology.kindTopology'), t('topology.kindTopologyHelp'), unifis.length > 0, t('topology.kindNeeds')],
                     ['home', House, t('homePage.kindHome'), t('homePage.kindHomeHelp'), hasses.length > 0, t('homePage.kindNeeds')],
                   ] as const
@@ -1041,9 +1090,10 @@ export function BoardPage() {
                     onClick={() => {
                       setNewPageKind(kind)
                       setNewPageConnection(null)
-                      // A plan is usually just "Network", a home page "Home"; written in, still changeable.
+                      // Plans, home pages and Ops pages get a useful default name, still editable.
                       if (kind === 'topology' && !newPageName.trim()) setNewPageName(t('topology.defaultName'))
                       if (kind === 'home' && !newPageName.trim()) setNewPageName(t('homePage.defaultName'))
+                      if (kind === 'ops' && !newPageName.trim()) setNewPageName(t('ops.defaultName', { defaultValue: 'Overview' }))
                     }}
                   >
                     <Icon size={20} className="text-accent shrink-0 mt-0.5" />
@@ -1108,8 +1158,7 @@ export function BoardPage() {
                   ))}
                 </div>
               )}
-            </>
-          )}
+          </>
         </div>
       </Dialog>
       {toast && (

@@ -138,7 +138,8 @@ it('draws a window tilted and a door ajar while they are open, and a tile says s
   expect(document.querySelector('[data-contact="binary_sensor.front_door"] polygon')).toBeNull()
   const tile = document.querySelector('[data-contact="binary_sensor.terrace_door"]') as HTMLElement
   expect(tile.querySelector('[data-state]')).toHaveTextContent('Open')
-  expect(tile).toHaveTextContent(/since \d/)
+  // A timestamp a few minutes old can cross midnight between fixture setup and rendering.
+  expect(tile).toHaveTextContent(/since (?:\d|yesterday)/)
 })
 
 it('hears from the board stream that a window opened, and keeps its name and battery', () => {

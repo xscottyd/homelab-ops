@@ -160,7 +160,10 @@ def install(db: Session, template_id: str, *, user: User, name: str | None, slot
         for entry, spot in kept:
             placed = spots[spot["i"]]
             widgets.append({**entry, "layout": {"lg": {key: placed[key] for key in ("x", "y", "w", "h")}}})
-        pages.append({"name": say(page["name"]), "widgets": widgets})
+        page_doc = {"name": say(page["name"]), "widgets": widgets}
+        if page.get("kind"):
+            page_doc["kind"] = page["kind"]
+        pages.append(page_doc)
 
     board_doc = {
         "nexdeck": 1,

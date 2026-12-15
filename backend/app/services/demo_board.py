@@ -16,7 +16,7 @@ from ..adapters import get_adapter, split_widget_kind
 from ..models import Board, Integration, Page, Widget
 from . import grid
 from . import health as health_service
-from .boards import COLUMNS, place_widget, unique_slug
+from .boards import COLUMNS, add_homelab_pages, place_widget, unique_slug
 
 Spec = tuple[str, str, str | None, dict[str, Any], tuple[int, int, int, int]]
 """(widget kind, title, integration kind or None, options, (x, y, w, h) on the large layout)"""
@@ -76,6 +76,21 @@ DEMO_PAGES: list[tuple[str, list[Spec]]] = [
     ]),
 ]
 
+DEMO_OPS_SLOTS = {
+    "core.clock": "kpis",
+    "weather.current": "kpis",
+    "docker.load": "kpis",
+    "nexview.requests": "kpis",
+    "jellyfin.nowplaying": "activity",
+    "radarr.queue": "activity",
+    "calendar.upcoming": "activity",
+    "rss.headlines": "activity",
+    "pihole.summary": "network",
+    "speedtest.latest": "network",
+    "synology.system": "spotlight",
+    "homeassistant.entity": "spotlight",
+}
+
 DEMO_ICONS = {"Radarr": "radarr", "Sonarr": "sonarr", "Jellyfin": "jellyfin", "Pi-hole": "pi-hole"}
 
 
@@ -118,10 +133,13 @@ def create_demo(db: Session, owner_id: int | None) -> Board:
     db.add(board)
     db.flush()
     for position, (page_name, specs) in enumerate(DEMO_PAGES):
-        page = Page(board_id=board.id, name=page_name, slug=page_name.lower(), position=position, layouts={key: [] for key in COLUMNS})
+        page = Page(board_id=board.id, name=page_name, slug=page_name.lower(), position=position,
+                    kind="ops" if position == 0 else "cards", layouts={key: [] for key in COLUMNS})
         db.add(page)
         db.flush()
         for kind, title, integration_kind, options, lg in specs:
+            if position == 0:
+                options = {**options, "ops_slot": DEMO_OPS_SLOTS.get(kind, "systems")}
             adapter, _ = split_widget_kind(kind)
             integration = _integration(db, cache, integration_kind, owner_id) if integration_kind else None
             link = f"https://{title.lower().replace(' ', '-')}.example.com" if kind == "core.app" else ""
@@ -143,12 +161,10 @@ def create_starter(db: Session, owner_id: int | None, docker_host: str = "") -> 
                   settings={"columns": grid.NEW_BOARD})
     db.add(board)
     db.flush()
-    page = Page(board_id=board.id, name="Overview", slug="overview", position=0, layouts={key: [] for key in COLUMNS})
-    db.add(page)
-    db.flush()
+    page = add_homelab_pages(db, board)[0]
     widgets: list[tuple[str, str, dict[str, Any], int | None]] = [
-        ("core.clock", "Clock", {"date": True}, None),
-        ("core.markdown", "Welcome", {"content": "**Welcome to nexdeck.**\n\nSwitch to edit mode with the pencil, add integrations under Settings, and drag widgets where you want them."}, None),
+        ("core.clock", "Clock", {"date": True, "ops_slot": "kpis"}, None),
+        ("core.markdown", "Welcome", {"content": "**Welcome to homelab ops.**\n\nSwitch to edit mode with the pencil, add integrations under Settings, arrange each page, and choose an Overview region for every widget."}, None),
     ]
     if docker_host:
         integration = Integration(kind="docker", name="Docker", config={"host": docker_host, "insecure": False}, created_by=owner_id)

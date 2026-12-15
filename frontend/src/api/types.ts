@@ -1,6 +1,8 @@
 import type { ThemeChoice } from '../lib/themeMode'
 import type { BoardView, WidgetData, WidgetView } from '../lib/types'
 
+export type { DashboardPreferences, OverviewLayout } from '../lib/dashboardPreferences'
+
 export interface User {
   id: number
   username: string
@@ -62,7 +64,7 @@ export interface BoardSummary {
   position: number
   /** Whether the board stands in the menu at the top. */
   in_menu: boolean
-  pages: { id: number; name: string; slug: string; widget_count: number; kind?: 'cards' | 'topology' | 'home' }[]
+  pages: { id: number; name: string; slug: string; widget_count: number; kind?: 'cards' | 'topology' | 'home' | 'ops' }[]
   widget_count: number
 }
 

@@ -35,6 +35,7 @@ Thumbs.db
 frontend/*.tsbuildinfo
 
 # Coverage reports
+/.coverage
 frontend/coverage/
 backend/.coverage
 backend/htmlcov/

@@ -193,9 +193,7 @@ def put_dashboard_preferences(
     landing = body.landing_page_id
     if landing is not None and landing not in known:
         raise error("bad_landing_page", "The landing page does not belong to this board.")
-    if landing is not None and landing in hidden:
-        raise error("hidden_landing_page", "The landing page must be visible.")
-    if landing is None:
+    if landing is None or landing in hidden:
         landing = visible[0]
 
     preference = _preference_for(db, board.id, user.id)

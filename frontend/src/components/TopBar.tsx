@@ -1,4 +1,4 @@
-import { Check, ChevronDown, ChevronLeft, ChevronRight, LayoutDashboard, Pencil, Search, Settings } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, LayoutDashboard, Pencil, Search, Settings, SlidersHorizontal } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router-dom'
@@ -32,6 +32,7 @@ interface Props {
   onNotices: () => void
   onSearch: () => void
   onBoards: () => void
+  onPreferences?: () => void
   user: HeaderUser | null
   boards?: BoardEntry[]
   onSwitchBoard?: (slug: string) => void
@@ -50,7 +51,7 @@ function pagesFade(more: More): CSSProperties | undefined {
 
 /** The slim top bar: board and pages left, search in the middle, tools right. */
 export function TopBar(props: Props) {
-  const { boardName, pages, activePage, onPage, editing, onEdit, canEdit, unread, onNotices, onSearch, onBoards, user, boards = [], onSwitchBoard, home = '/' } = props
+  const { boardName, pages, activePage, onPage, editing, onEdit, canEdit, unread, onNotices, onSearch, onBoards, onPreferences, user, boards = [], onSwitchBoard, home = '/' } = props
   // A board or a page may carry a name or an address, as "Anna's room" or "nas.lan" does.
   const disguise = useDisguise()
   const brand = useBrand()
@@ -203,6 +204,11 @@ export function TopBar(props: Props) {
         </button>
       </div>
       <div className="flex items-center gap-1.5">
+        {onPreferences && (
+          <button className="btn btn-icon h-11 w-11 md:h-8 md:w-8" onClick={onPreferences} aria-label={t('ops.manage', { defaultValue: 'Pages and layout' })} title={t('ops.manage', { defaultValue: 'Pages and layout' })}>
+            <SlidersHorizontal size={15} />
+          </button>
+        )}
         {canEdit && (
           <button className="btn btn-icon" onClick={onEdit} aria-pressed={editing} aria-label={t('board.edit')} title={t('board.edit')}>
             <Pencil size={15} />

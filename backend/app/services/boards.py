@@ -26,6 +26,27 @@ from .state import live
 #: code that has no board at hand.
 COLUMNS = {"lg": 12, "md": 8, "sm": 4}
 
+#: A fresh homelab board: details stay on their own pages, not on the Overview.
+HOMELAB_PAGES = (
+    ("Overview", "overview", "ops"),
+    ("Compute", "compute", "cards"),
+    ("Services", "services", "cards"),
+    ("Storage", "storage", "cards"),
+    ("Network", "network", "cards"),
+    ("Cameras", "cameras", "cards"),
+    ("Alerts", "alerts", "cards"),
+)
+
+
+def add_homelab_pages(db: Session, board: Board) -> list[Page]:
+    pages = [
+        Page(board_id=board.id, name=name, slug=slug, position=position, kind=kind, layouts={key: [] for key in COLUMNS})
+        for position, (name, slug, kind) in enumerate(HOMELAB_PAGES)
+    ]
+    db.add_all(pages)
+    db.flush()
+    return pages
+
 
 def slugify(text: str) -> str:
     """A name turned into something that can stand in an address.
@@ -419,6 +440,8 @@ def export_board(db: Session, board: Board, *, reveal_locked: bool = False, with
                 integrations[connection.id] = connection
             page_doc["kind"] = "home"
             page_doc["home"] = {"integration": connection.name if connection is not None else None, "elements": stored.get("elements") or []}
+        elif page.kind == "ops":
+            page_doc["kind"] = "ops"
         # A holding card names its cards by place on the page, "#2" for the
         # third: the numbers of the cards are new after every import.
         place = {widget.id: index for index, widget in enumerate(page.widgets)}
@@ -676,6 +699,8 @@ def _validate_options(db: Session, kind: str, options: dict | None, user: User |
     _check_look(options)
     _check_held(options)
     _check_phone(options)
+    if options.get("ops_slot") not in (None, "", "attention", "kpis", "activity", "network", "spotlight", "systems", "map"):
+        raise error("bad_ops_slot", "The Overview region is not one this app can draw.")
     if kind == "core.app" and options.get("app_id") not in (None, ""):
         from ..models import App
 
@@ -1035,7 +1060,9 @@ def import_board(
         page = old_pages.pop(_number(page_doc.get("id")), None)
         page_kind, page_topology = _topology_of(page_doc, by_name)
         page_home: dict[str, Any] = {}
-        if page_kind == "cards":
+        if page_kind == "cards" and page_doc.get("kind") == "ops":
+            page_kind = "ops"
+        elif page_kind == "cards":
             page_kind, page_home = _home_of(page_doc, by_name)
         if page is not None:
             page.name, page.slug, page.icon, page.position = page_name, page_slug, str(page_doc.get("icon") or ""), position

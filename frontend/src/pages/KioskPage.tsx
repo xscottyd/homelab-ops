@@ -27,6 +27,7 @@ import { followTheme } from '../lib/themeMode'
 
 // Loaded when a plan is on the wall, as on the board (pages/BoardPage.tsx).
 const TopologyPage = lazy(() => import('../components/topology/TopologyPage').then((module) => ({ default: module.TopologyPage })))
+const OpsPage = lazy(() => import('../components/ops/OpsPage').then((module) => ({ default: module.OpsPage })))
 
 function withinWindow(from: string, to: string, now: Date): boolean {
   if (!from || !to) return false
@@ -276,6 +277,24 @@ export function KioskPage() {
         {page.kind === 'home' ? (
           // A wall tablet is what a home page is for: its lamps, switched when the display may act.
           <HomePage key={page.id} pageId={page.id} editing={false} canEdit={false} canAct={canAct} onAddPage={() => undefined} onSettings={() => undefined} onDone={() => undefined} />
+        ) : page.kind === 'ops' ? (
+          <Suspense fallback={null}>
+            <OpsPage
+              key={page.id}
+              page={page}
+              layout="signal"
+              widgets={widgets}
+              data={liveData}
+              series={liveSeries}
+              canAct={canAct}
+              onRefresh={(widgetId) => void post(`/widgets/${widgetId}/refresh`)}
+              onAction={(widgetId, action) => {
+                if (needsSheet(action)) {
+                  setPending({ widgetId, action, values: Object.fromEntries(unanswered(action).map((blank) => [blank.name, startingValue(blank)])) })
+                } else return run(widgetId, action)
+              }}
+            />
+          </Suspense>
         ) : page.kind === 'topology' ? (
           // ⚠️ A plan has no cards: handed to the grid, it was an empty page on the wall.
           <Suspense fallback={null}>

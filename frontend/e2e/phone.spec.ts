@@ -112,6 +112,7 @@ async function cards(page: Page): Promise<Board> {
 
 test('a phone stacks the board in the order of the wide one, a tablet shows it as arranged', async ({ page }) => {
   await signIn(page)
+  await page.getByRole('button', { name: 'Media', exact: true }).click()
 
   const wide = await cards(page)
   expect(wide.cards.length, 'too few cards on the board to say anything').toBeGreaterThan(8)
@@ -152,6 +153,7 @@ test('on a phone, edit mode moves nothing and saves nothing', async ({ page }) =
   })
   await page.setViewportSize({ width: 390, height: 844 })
   await signIn(page)
+  await page.getByRole('combobox', { name: 'Pages' }).selectOption('media')
   await expect.poll(() => gridWidth(page)).toBeLessThan(400)
   await fitted(page)
   const before = await cards(page)

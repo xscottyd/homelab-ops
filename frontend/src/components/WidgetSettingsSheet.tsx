@@ -31,6 +31,7 @@ export interface WidgetDraft {
 interface Props {
   widget: WidgetView | null
   pages: { id: number; name: string }[]
+  opsPage?: boolean
   onClose: () => void
   onSaved: () => void
   onDeleted: () => void
@@ -47,7 +48,7 @@ const NO_APPS: AppEntry[] = []
 const FRESH_CHECK = { kind: 'http', interval_seconds: 30, timeout_seconds: 5, expect_status: 0, insecure: false }
 
 /** Everything about one widget: title, icon, link, connection, options, reachability check. */
-export function WidgetSettingsSheet({ widget, pages, onClose, onSaved, onDeleted, onPreview, onPreviewData }: Props) {
+export function WidgetSettingsSheet({ widget, pages, opsPage = false, onClose, onSaved, onDeleted, onPreview, onPreviewData }: Props) {
   const { t } = useTranslation()
   const adapters = useQuery({ queryKey: ['adapters'], queryFn: () => get<AdapterSpec[]>('/adapters'), staleTime: 300_000 })
   const integrations = useQuery({ queryKey: ['integrations'], queryFn: () => get<Integration[]>('/integrations') })
@@ -401,6 +402,30 @@ export function WidgetSettingsSheet({ widget, pages, onClose, onSaved, onDeleted
             onChange={(value) => setOptions((o) => ({ ...o, [option.name]: value }))}
           />
         ))}
+      {opsPage && (
+        <Field label={t('ops.region', { defaultValue: 'Overview region' })} htmlFor="w-ops-slot" help={t('ops.regionHelp', { defaultValue: 'Automatic chooses a region from the widget type. Your choice wins in every Overview layout.' })}>
+          <Select
+            id="w-ops-slot"
+            value={String(options.ops_slot ?? '')}
+            onChange={(value) => setOptions((current) => {
+              const next = { ...current }
+              if (value) next.ops_slot = value
+              else delete next.ops_slot
+              return next
+            })}
+            options={[
+              ['', 'Automatic'],
+              ['attention', 'Needs attention'],
+              ['kpis', 'Key signals'],
+              ['activity', 'Now / activity'],
+              ['network', 'Network signal'],
+              ['spotlight', 'Spotlight'],
+              ['systems', 'System status'],
+              ['map', 'Infrastructure map'],
+            ].map(([value, label]) => ({ value, label }))}
+          />
+        </Field>
+      )}
       {/* Cards with server data can hand their alarm to a Findings card next to them. */}
       {!spec?.client_only && (
         <Switch checked={options.show_findings === true} onChange={(value) => setOptions((o) => ({ ...o, show_findings: value }))} label={t('widget.showFindings')} description={t('widget.showFindingsHelp')} />
