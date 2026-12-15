@@ -15,8 +15,6 @@ export interface FaceInput {
   state: string
   /** Gone or out of reach: drawn faint, never as off. */
   quiet: boolean
-  /** The brightness under a finger while it drags, shown instead of what the lamp says. */
-  dimming: number | null
   /** In the phone's list, where a pill, a chip or a slider runs the width of the screen. */
   wide: boolean
   /** The width of a pill, a chip or a slider on the surface (``controlWidth``); null for the other styles. */
@@ -35,12 +33,12 @@ export interface Face {
  * 19.10.2026), with its sizes. The control that wears a face (a button for
  * those who may act, a box otherwise) does the switching; a face only draws.
  */
-export function lampFace({ style, info, name, state, quiet, dimming, wide, width = null }: FaceInput): Face {
+export function lampFace({ style, info, name, state, quiet, wide, width = null }: FaceInput): Face {
   const colour = lampColour(info)
   const on = Boolean(colour)
   const lc = { '--lc': colour ?? WARM } as CSSProperties
-  const pct = dimming ?? (info?.on ? (info.pct ?? 100) : 0)
-  const shown = dimming !== null ? `${dimming} %` : state
+  const pct = info?.on ? (info.pct ?? 100) : 0
+  const shown = state
   // Every pill, chip and slider of a style as wide as the next, whatever its name (``DEFAULT_WIDTH``).
   const sized: CSSProperties = !wide && width ? { width, maxWidth: 'none' } : {}
   const caption = (drawing: ReactNode) => ({
@@ -49,7 +47,7 @@ export function lampFace({ style, info, name, state, quiet, dimming, wide, width
     children: (
       <>
         {drawing}
-        <span className="lamp-cap">{dimming !== null ? shown : <Marquee text={name} />}</span>
+        <span className="lamp-cap"><Marquee text={name} /></span>
       </>
     ),
   })
@@ -83,11 +81,11 @@ export function lampFace({ style, info, name, state, quiet, dimming, wide, width
       }
     case 'slider':
       return {
-        className: `lamp-slide ${on || dimming !== null ? 'is-on' : ''} ${quiet ? 'lamp-quiet' : ''} ${wide ? 'w-full h-12' : ''}`,
+        className: `lamp-slide ${on ? 'is-on' : ''} ${quiet ? 'lamp-quiet' : ''} ${wide ? 'w-full h-12' : ''}`,
         style: { ...lc, ...sized },
         children: (
           <>
-            {(on || dimming !== null) && <span className="lamp-fill" style={{ width: `${pct}%` }} />}
+            {on && <span className="lamp-fill" style={{ width: `${pct}%` }} />}
             <Lightbulb size={18} />
             <Marquee text={name} className="flex-1 lamp-slide-name" />
             <span className="lamp-p num">{shown}</span>
@@ -97,7 +95,7 @@ export function lampFace({ style, info, name, state, quiet, dimming, wide, width
     case 'ring':
       return caption(
         <span className={`lamp-ring ${on ? 'is-on' : ''}`}>
-          <Arc fraction={on || dimming !== null ? pct / 100 : 0} />
+          <Arc fraction={on ? pct / 100 : 0} />
           <Lightbulb size={18} />
         </span>,
       )
@@ -114,7 +112,7 @@ export function lampFace({ style, info, name, state, quiet, dimming, wide, width
     case 'bulb':
       return caption(<Bulb on={on} colour={colour ?? WARM} />)
     case 'knob':
-      return caption(<Knob on={on || dimming !== null} pct={pct} />)
+      return caption(<Knob on={on} pct={pct} />)
     default:
       return {
         className: `glass lamp-pill ${wide ? 'w-full h-12' : 'h-10'} ${quiet ? 'lamp-quiet' : ''}`,
@@ -124,10 +122,6 @@ export function lampFace({ style, info, name, state, quiet, dimming, wide, width
         },
         children: (
           <>
-            {dimming !== null && (
-              // While dragging, the pill fills to the brightness under the finger.
-              <span aria-hidden className="absolute inset-y-0 left-0 pointer-events-none" style={{ width: `${dimming}%`, background: `color-mix(in srgb, ${colour ?? WARM} 30%, transparent)` }} />
-            )}
             <span className="relative grid place-items-center w-7 h-7 rounded-full flex-none transition-colors duration-200" style={colour ? { background: colour, color: '#1b1206' } : { background: 'color-mix(in srgb, var(--nd-text) 9%, transparent)' }}>
               <Lightbulb size={15} className={colour ? '' : 'text-muted'} />
             </span>

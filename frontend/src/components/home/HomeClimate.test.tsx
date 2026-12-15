@@ -1,9 +1,9 @@
 /**
  * Thermostats on a home page in the browser: the room read by its sensor or,
- * when that one is gone, by the thermostat with a mark; taps on plus and minus
- * gathered into one call a second after the last; modes and presets in the
- * details; nothing to press for who may only look; the sensor chosen while
- * arranging; thermostats added like lamps.
+ * when that one is gone, by the thermostat with a mark; targets, modes and
+ * presets shown read-only; history in the details; sensor chosen while
+ * arranging; thermostats added like lamps; and no mutation POST from any
+ * ordinary click, key or pointer gesture.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -71,26 +71,13 @@ const HISTORY: ClimateHistory = {
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
 
-/** Answers a thermostat being set the way the server does, unless a test answers itself. */
-type Setter = (element: string, body: Record<string, unknown>) => Promise<Response> | Response
-
-function show({ canAct = true, canEdit = true, editing = false, setter = undefined as Setter | undefined, answer = ANSWER, history = HISTORY as ClimateHistory } = {}) {
+function show({ canAct = true, canEdit = true, editing = false, answer = ANSWER, history = HISTORY as ClimateHistory } = {}) {
   const sent: Sent[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : null
     sent.push({ url, method, body })
-    if (method === 'POST' && url.includes('/home/climates/')) {
-      const element = url.split('/home/climates/')[1]
-      if (setter) return setter(element, body)
-      const before = answer.climates?.[element]
-      const view = { ...(before && !before.missing ? before : {}) } as ClimateView
-      if (typeof body.target === 'number') view.target = body.target
-      if (typeof body.mode === 'string') Object.assign(view, { mode: body.mode, on: body.mode !== 'off' })
-      if (typeof body.preset === 'string') view.preset = body.preset
-      return json({ ok: true, confirmed: true, climate: { ...view, missing: false } })
-    }
     if (method === 'PUT') return json({ layout: { ...answer.layout, elements: body.elements }, version: answer.version + 1 })
     if (url.includes('/history')) return json(history)
     if (url.includes('/home/climates')) return json(OFFER)
@@ -132,36 +119,22 @@ it('reads each room by its sensor, and marks the one read by its thermostat beca
   expect(pill('climate.bathroom')).toHaveTextContent('gone')
 })
 
-it('gathers taps on plus and minus into one call a second after the last, saying it is setting', async () => {
+it('shows the target read-only with no plus or minus controls and no mutation', async () => {
   const sent = show()
   const living = await findPill('climate.living_room')
-  const warmer = within(living).getByRole('button', { name: 'Warmer: Living room' })
-  fireEvent.click(warmer)
-  fireEvent.click(warmer)
-  fireEvent.click(warmer)
-  fireEvent.click(within(living).getByRole('button', { name: 'Colder: Living room' }))
-  const target = living.querySelector('[data-target]') as HTMLElement
-  expect(target).toHaveTextContent('22.5°')
-  expect(target).toHaveAttribute('title', 'setting…')
-  await wait(500)
+  expect(within(living).queryByRole('button', { name: /Warmer|Colder/ })).not.toBeInTheDocument()
+  expect(living.querySelector('[data-target]')).toHaveTextContent('21.5°')
+  const mainButton = main('climate.living_room')
+  fireEvent.keyDown(mainButton, { key: 'ArrowRight' })
+  fireEvent.pointerDown(mainButton, { pointerId: 1, button: 0, clientX: 100, clientY: 20 })
+  fireEvent.pointerMove(mainButton, { pointerId: 1, clientX: 160, clientY: 20 })
+  fireEvent.pointerUp(mainButton, { pointerId: 1, clientX: 160, clientY: 20 })
+  await wait(1200)
   expect(posts(sent)).toEqual([])
-  await waitFor(() => expect(posts(sent)).toHaveLength(1), { timeout: 2000 })
-  expect(posts(sent)[0]).toMatchObject({ url: '/api/v1/pages/9/home/climates/living', body: { target: 22.5 } })
-  await waitFor(() => expect(target).not.toHaveAttribute('title'))
-  expect(target).toHaveTextContent('22.5°')
+  expect(living.querySelector('[data-target]')).toHaveTextContent('21.5°')
 })
 
-it('stops at the thermostat\'s bounds', async () => {
-  show({ answer: { ...ANSWER, climates: { ...ANSWER.climates, living: { ...LIVING, target: 29.5, missing: false } } } })
-  const living = await findPill('climate.living_room')
-  const warmer = within(living).getByRole('button', { name: 'Warmer: Living room' })
-  fireEvent.click(warmer)
-  fireEvent.click(warmer)
-  expect(living.querySelector('[data-target]')).toHaveTextContent('30°')
-  expect(warmer).toBeDisabled()
-})
-
-it('opens the details at a tap, and sets the mode and the preset from there', async () => {
+it('opens the details at a tap and shows the mode and preset read-only', async () => {
   const sent = show()
   const bed = await findPill('climate.bedroom')
   fireEvent.click(within(bed).getByRole('button', { name: /^Bedroom/ }))
@@ -170,35 +143,35 @@ it('opens the details at a tap, and sets the mode and the preset from there', as
   expect(within(panel).queryByRole('radio', { name: 'Comfort' })).not.toBeInTheDocument()
   // No presets, and no heading for them either.
   expect(panel).not.toHaveTextContent('Preset')
-  fireEvent.click(within(panel).getByRole('radio', { name: 'Heat' }))
-  await waitFor(() => expect(posts(sent).map((one) => one.body)).toEqual([{ mode: 'heat' }]))
+  expect(within(panel).queryByRole('button', { name: 'Heat' })).not.toBeInTheDocument()
+  expect(panel.querySelector('[data-mode="off"]')).toHaveAttribute('aria-current', 'true')
+  expect(panel.querySelector('[data-mode="heat"]')).not.toHaveAttribute('aria-current')
+  fireEvent.click(panel.querySelector('[data-mode="heat"]')!)
+  await wait(50)
+  expect(posts(sent)).toEqual([])
   fireEvent.keyDown(window, { key: 'Escape' })
   fireEvent.click(within(pill('climate.living_room')).getByRole('button', { name: /^Living room/ }))
   const living = await screen.findByRole('dialog')
   expect(within(living).getByText('Heating')).toHaveAttribute('data-action')
-  expect(within(living).getByRole('radio', { name: 'Comfort' })).toHaveAttribute('aria-checked', 'true')
-  fireEvent.click(within(living).getByRole('radio', { name: 'Eco' }))
-  await waitFor(() => expect(posts(sent).map((one) => one.body)).toEqual([{ mode: 'heat' }, { preset: 'eco' }]))
-  await waitFor(() => expect(within(living).getByRole('radio', { name: 'Eco' })).toHaveAttribute('aria-checked', 'true'))
+  expect(living.querySelector('[data-preset="comfort"]')).toHaveAttribute('aria-current', 'true')
+  expect(living.querySelector('[data-preset="eco"]')).not.toHaveAttribute('aria-current')
+  expect(within(living).queryByRole('button', { name: 'Eco' })).not.toBeInTheDocument()
+  fireEvent.click(living.querySelector('[data-preset="eco"]')!)
+  await wait(50)
+  expect(posts(sent)).toEqual([])
 })
 
-it('says why a thermostat was not set and leaves it as it was', async () => {
-  show({ setter: () => json({ detail: { code: 'climate_unavailable', message: 'Home Assistant cannot reach Living room right now.' } }, 409) })
-  const living = await findPill('climate.living_room')
-  fireEvent.click(within(living).getByRole('button', { name: 'Warmer: Living room' }))
-  expect(await screen.findByText('Home Assistant cannot reach Living room right now.', {}, { timeout: 2500 })).toBeInTheDocument()
-  expect(living.querySelector('[data-target]')).toHaveTextContent('21.5°')
-})
-
-it('gives who may only look no plus, no minus and no mode to press', async () => {
+it('gives nobody plus, minus, mode or preset buttons, while keeping history readable', async () => {
   const sent = show({ canAct: false, canEdit: false })
   const living = await findPill('climate.living_room')
   expect(within(living).queryByRole('button', { name: /Warmer|Colder/ })).not.toBeInTheDocument()
   fireEvent.click(within(living).getByRole('button', { name: /^Living room/ }))
   const panel = await screen.findByRole('dialog')
-  expect(within(panel).queryByRole('button', { name: /Warmer/ })).not.toBeInTheDocument()
-  // The modes are not theirs to press; the period of the history is only what they look at.
-  for (const mode of within(within(panel).getByRole('radiogroup', { name: 'Mode' })).getAllByRole('radio')) expect(mode).toBeDisabled()
+  expect(within(panel).queryByRole('button', { name: /Warmer|Colder/ })).not.toBeInTheDocument()
+  expect(within(panel).queryByRole('slider')).not.toBeInTheDocument()
+  expect(within(panel).queryByRole('radio', { name: 'Eco' })).not.toBeInTheDocument()
+  const modes = within(panel).getByRole('group', { name: 'Mode' })
+  expect(within(modes).queryAllByRole('button')).toHaveLength(0)
   expect(within(panel).getByRole('radio', { name: '7 d' })).toBeEnabled()
   expect(posts(sent)).toEqual([])
 })
@@ -257,30 +230,16 @@ it('shows a phone each thermostat under its heading, the width of the screen', a
 
 const main = (entity: string) => (pill(entity).matches('button') ? pill(entity) : (pill(entity).querySelector('[data-main]') as HTMLElement))
 
-it('sets the target by a swipe sideways, shown as the finger moves and sent once it lets go', async () => {
+it('issues no mutation on swipe, pointer or key gestures over a thermostat', async () => {
   const sent = show()
   await findPill('climate.living_room')
   const surface = main('climate.living_room')
   fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: 100, clientY: 20 })
-  fireEvent.pointerMove(surface, { pointerId: 1, clientX: 118, clientY: 21 })
-  fireEvent.pointerMove(surface, { pointerId: 1, clientX: 137, clientY: 22 })
-  // 37 px are three steps of 12: 21.5 and one and a half.
-  expect(pill('climate.living_room').querySelector('[data-target]')).toHaveTextContent('23°')
-  await wait(50)
-  expect(posts(sent)).toEqual([])
-  fireEvent.pointerUp(surface, { pointerId: 1, clientX: 137, clientY: 22 })
-  fireEvent.click(surface)
-  await waitFor(() => expect(posts(sent).map((one) => one.body)).toEqual([{ target: 23 }]))
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-})
-
-it('lets a swipe up and down scroll the page rather than set anything', async () => {
-  const sent = show()
-  await findPill('climate.living_room')
-  const surface = main('climate.living_room')
-  fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: 100, clientY: 20 })
-  fireEvent.pointerMove(surface, { pointerId: 1, clientX: 104, clientY: 80 })
-  fireEvent.pointerUp(surface, { pointerId: 1, clientX: 104, clientY: 80 })
+  fireEvent.pointerMove(surface, { pointerId: 1, clientX: 180, clientY: 20 })
+  fireEvent.pointerMove(surface, { pointerId: 1, clientX: 100, clientY: 140 })
+  fireEvent.pointerUp(surface, { pointerId: 1, clientX: 100, clientY: 140 })
+  fireEvent.keyDown(surface, { key: 'ArrowRight' })
+  fireEvent.keyDown(surface, { key: 'ArrowUp' })
   await wait(1200)
   expect(posts(sent)).toEqual([])
   expect(pill('climate.living_room').querySelector('[data-target]')).toHaveTextContent('21.5°')
@@ -291,7 +250,7 @@ const STYLED = (style: string): HomeAnswer => ({
   layout: { ...ANSWER.layout, elements: ANSWER.layout.elements.map((element) => (element.id === 'living' ? { ...element, style } : element)) as HomeAnswer['layout']['elements'] },
 })
 
-it('turns a dial, the place of the finger on the circle being the target', async () => {
+it('draws a dial read-only and sends nothing when it is touched', async () => {
   const measured = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 100, height: 124, right: 100, bottom: 124, x: 0, y: 0, toJSON: () => ({}) } as DOMRect)
   try {
     const sent = show({ answer: STYLED('dial') })
@@ -299,42 +258,14 @@ it('turns a dial, the place of the finger on the circle being the target', async
     const dial = main('climate.living_room')
     expect(dial).toHaveAttribute('data-style', 'dial')
     fireEvent.pointerDown(dial, { pointerId: 1, button: 0, clientX: 50, clientY: 10 })
-    // Straight right of the middle is five sixths of the way round: 7 + 23 * 5/6 is 26.2, on the half degree 26.
     fireEvent.pointerMove(dial, { pointerId: 1, clientX: 100, clientY: 50 })
-    expect(dial.querySelector('[data-target]')).toHaveTextContent('26°')
-    // Past the end at the bottom right stays at the end.
-    fireEvent.pointerMove(dial, { pointerId: 1, clientX: 80, clientY: 95 })
-    expect(dial.querySelector('[data-target]')).toHaveTextContent('30°')
-    fireEvent.pointerUp(dial, { pointerId: 1, clientX: 80, clientY: 95 })
-    await waitFor(() => expect(posts(sent).map((one) => one.body)).toEqual([{ target: 30 }]))
+    fireEvent.pointerUp(dial, { pointerId: 1, clientX: 100, clientY: 50 })
+    expect(dial.querySelector('[data-target]')).toHaveTextContent('21.5°')
+    await wait(1200)
+    expect(posts(sent)).toEqual([])
   } finally {
     measured.mockRestore()
   }
-})
-
-it('moves the target by the arrow keys, gathered as taps are', async () => {
-  const sent = show({ answer: STYLED('round') })
-  await findPill('climate.living_room')
-  const round = main('climate.living_room')
-  fireEvent.keyDown(round, { key: 'ArrowUp' })
-  fireEvent.keyDown(round, { key: 'ArrowRight' })
-  fireEvent.keyDown(round, { key: 'ArrowDown' })
-  await waitFor(() => expect(posts(sent).map((one) => one.body)).toEqual([{ target: 22 }]), { timeout: 2500 })
-})
-
-it('sets the target by the slider in the details, gathered as taps are', async () => {
-  const sent = show()
-  await findPill('climate.living_room')
-  fireEvent.click(main('climate.living_room'))
-  const panel = await screen.findByRole('dialog')
-  const slider = within(panel).getByRole('slider', { name: 'Target' })
-  expect(slider).toHaveAttribute('min', '7')
-  expect(slider).toHaveAttribute('max', '30')
-  expect(slider).toHaveAttribute('step', '0.5')
-  fireEvent.change(slider, { target: { value: '19' } })
-  fireEvent.change(slider, { target: { value: '19.5' } })
-  expect(panel.querySelector('[data-target]')).toHaveTextContent('19.5°')
-  await waitFor(() => expect(posts(sent).map((one) => one.body)).toEqual([{ target: 19.5 }]), { timeout: 2500 })
 })
 
 it('draws a thermostat in each of the ten styles, each with its room and its target', async () => {
@@ -347,10 +278,9 @@ it('draws a thermostat in each of the ten styles, each with its room and its tar
     // The valve head says the mark of its scale: 21.5 degrees are about a 3.
     expect(living.querySelector('[data-target]'), style).toHaveTextContent(style === 'valve' ? '3' : '21.5°')
     expect(main('climate.living_room').getAttribute('aria-label'), style).toContain('21.5°')
-    // Who may act can swipe every style; the tile and the pill have plus and minus besides.
+    // Every style is read-only: no plus or minus controls anywhere.
     const steps = within(living.parentElement as HTMLElement).queryAllByRole('button', { name: /Warmer|Colder/ })
-    expect(steps.length, style).toBe(style === 'pill' || style === 'tile' ? 2 : 0)
-    for (const step of steps) expect(main('climate.living_room').contains(step), `${style}: a button in a button`).toBe(false)
+    expect(steps.length, style).toBe(0)
   }
 })
 
@@ -374,33 +304,28 @@ it('changes the style of a thermostat while arranging, and adds new ones in the 
   expect(added.map((element) => [element.style, element.x])).toEqual([['digits', 16], ['digits', 184]])
 })
 
-it('says the degrees on a valve head while it is turned, and its mark otherwise', async () => {
-  show({ answer: STYLED('valve') })
+it('shows a valve head read-only, its mark unchanged by key presses', async () => {
+  const sent = show({ answer: STYLED('valve') })
   const valve = main(await findPill('climate.living_room').then(() => 'climate.living_room'))
   expect(valve.querySelector('[data-target]')).toHaveTextContent('3')
   fireEvent.keyDown(valve, { key: 'ArrowUp' })
   fireEvent.keyDown(valve, { key: 'ArrowUp' })
-  fireEvent.keyDown(valve, { key: 'ArrowUp' })
-  expect(valve.querySelector('[data-target]')).toHaveTextContent('23°')
-  await waitFor(() => expect(valve.querySelector('[data-target]')).toHaveTextContent(/^4$/), { timeout: 2500 })
+  await wait(1200)
+  expect(valve.querySelector('[data-target]')).toHaveTextContent('3')
+  expect(posts(sent)).toEqual([])
 })
 
-it('moves a thermostat that steps in tenths by half a degree at a tap and a swipe', async () => {
+it('shows a thermostat that steps in tenths read-only without controls', async () => {
   const tenths: HomeAnswer = { ...ANSWER, climates: { ...ANSWER.climates, living: { ...LIVING, step: 0.1, target: 21.3, missing: false } } }
   const sent = show({ answer: tenths })
   await findPill('climate.living_room')
   const living = pill('climate.living_room')
-  fireEvent.click(within(living).getByRole('button', { name: 'Warmer: Living room' }))
-  // To the next half degree, not to 21.4.
-  expect(living.querySelector('[data-target]')).toHaveTextContent('21.5°')
-  await waitFor(() => expect(posts(sent).map((one) => one.body)).toEqual([{ target: 21.5 }]), { timeout: 2500 })
-  const surface = main('climate.living_room')
-  fireEvent.pointerDown(surface, { pointerId: 1, button: 0, clientX: 100, clientY: 20 })
-  fireEvent.pointerMove(surface, { pointerId: 1, clientX: 125, clientY: 20 })
-  // Two steps of 12 px are a whole degree, not two tenths.
-  expect(living.querySelector('[data-target]')).toHaveTextContent('22.5°')
-  fireEvent.pointerUp(surface, { pointerId: 1, clientX: 125, clientY: 20 })
-  await waitFor(() => expect(posts(sent).map((one) => one.body)).toEqual([{ target: 21.5 }, { target: 22.5 }]))
+  expect(living.querySelector('[data-target]')).toHaveTextContent('21.3°')
+  expect(within(living).queryByRole('button', { name: /Warmer|Colder/ })).not.toBeInTheDocument()
+  fireEvent.keyDown(main('climate.living_room'), { key: 'ArrowRight' })
+  await wait(1200)
+  expect(posts(sent)).toEqual([])
+  expect(living.querySelector('[data-target]')).toHaveTextContent('21.3°')
 })
 
 it('shows in the details what the thermostat did, and asks for the week when the week is chosen', async () => {

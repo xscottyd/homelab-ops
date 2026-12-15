@@ -95,26 +95,3 @@ def pick_actions(entities: list[dict[str, Any]], devices: list[dict[str, Any]], 
 async def offered(config: dict[str, Any], cache: dict[str, Any], domains: tuple[str, ...], *, demo: bool = False) -> list[dict[str, Any]]:
     entities, devices, areas, states, _unit = await hass_registry.house(config, cache, demo=demo)
     return pick_actions(entities, devices, areas, states, domains)
-
-
-def service_for(thing: dict[str, Any], *, on: bool | None = None, stop: bool = False) -> tuple[str, str, dict[str, Any]]:
-    """The one service for what was asked: set a scene or a script off, stop a script, switch a switch."""
-    domain = thing["entity_id"].split(".", 1)[0]
-    if domain == "scene":
-        return "scene", "turn_on", {}
-    if domain == "script":
-        return "script", "turn_off" if stop else "turn_on", {}
-    return domain, "turn_on" if on else "turn_off", {}
-
-
-def switch_demo(states: dict[str, dict[str, Any]], state: dict[str, Any], service: str, now_iso: str) -> dict[str, Any]:
-    """The demo house: a scene remembers when it was set off, a script runs until it is stopped, a switch switches."""
-    entity_id = state["entity_id"]
-    if entity_id.startswith("scene."):
-        value = now_iso
-    elif entity_id.startswith("script."):
-        value = "off" if service == "turn_off" else "on"
-    else:
-        value = "on" if service == "turn_on" else "off"
-    states[entity_id] = {**state, "state": value, "last_changed": now_iso}
-    return states[entity_id]

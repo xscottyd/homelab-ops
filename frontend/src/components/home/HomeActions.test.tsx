@@ -1,10 +1,9 @@
 /**
- * Scenes, scripts and switches on a home page in the browser: a tap sets a
- * scene off and says so, a script says while it runs and stops; a bar of a
- * room lights the scene set off last; a switch flips with what it draws,
- * asks first where it should, says "switching" meanwhile; a card of
- * switches adds up their power; the details, the picker with a bar for each
- * room, and the tools while arranging.
+ * Scenes, scripts and switches on a home page in the browser: scenes and
+ * switches show their state read-only, a bar or grid lights the scene set
+ * off last, a script says while it runs, a card of switches adds up their
+ * power, the details are read-only, the picker adds a bar for each room,
+ * arranging edits layout, and no ordinary click issues a mutation POST.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -68,7 +67,7 @@ afterEach(() => cleanup())
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
 
-function show(answer: HomeAnswer, { editing = false, canEdit = true, canAct = true, hold = undefined as Promise<void> | undefined } = {}) {
+function show(answer: HomeAnswer, { editing = false, canEdit = true, canAct = true } = {}) {
   const sent: Sent[] = []
   let current = answer
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -76,20 +75,6 @@ function show(answer: HomeAnswer, { editing = false, canEdit = true, canAct = tr
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : null
     sent.push({ url, method, body })
-    if (method === 'POST' && /\/home\/(scenes|switches)\//.test(url)) {
-      if (hold) await hold
-      const element = url.split('/').at(-1)!
-      const placed = current.layout.elements.find((one) => one.id === element)!
-      const targets = placed.type === 'scene' || placed.type === 'switch' ? [placed.entity_id] : body.member ? [body.member as string]
-        : placed.type === 'switches' ? placed.sensors.map((one) => one.entity_id) : []
-      const actions = Object.fromEntries(targets.map((entity) => {
-        const before = current.actions?.[entity] as ActionInfo
-        const now = entity.startsWith('scene.') ? { last: Date.now() } : entity.startsWith('script.') ? { running: !body.stop }
-          : { on: body.on, power: body.on ? before.power : before.power_entity ? 0 : null }
-        return [entity, { ...before, ...now, missing: false }]
-      }))
-      return json({ ok: true, actions, refused: [] })
-    }
     if (method === 'PUT') {
       current = { ...current, layout: { ...current.layout, elements: body.elements }, version: current.version + 1 }
       return json({ layout: current.layout, version: current.version })
@@ -113,7 +98,7 @@ const spot = (id: string) =>
     if (!found || !found.querySelector('[data-main], [data-member], [role=switch]')) throw new Error(`${id} is not drawn yet`)
     return found
   })
-const posts = (sent: Sent[]) => sent.filter((one) => one.method === 'POST').map((one) => [one.url.replace(/^.*\/home\//, ''), one.body])
+const posts = (sent: Sent[]) => sent.filter((one) => one.method === 'POST')
 const puts = (sent: Sent[]) => sent.filter((one) => one.method === 'PUT')
 const lastElements = (sent: Sent[]) => puts(sent).at(-1)!.body!.elements as Record<string, unknown>[]
 
@@ -121,38 +106,47 @@ const lastElements = (sent: Sent[]) => puts(sent).at(-1)!.body!.elements as Reco
 // Scenes and scripts
 // ---------------------------------------------------------------------------
 
-it('sets a scene off at a tap and says so a moment, and stops a script that runs', async () => {
+it('shows scenes and scripts read-only, opens details and never sets one off', async () => {
   const sent = show(page([at('a', 16, { type: 'scene', ...ref(COZY), style: 'pill' }), at('e', 64, { type: 'scene', ...ref(ROUTINE), style: 'pill' })]))
   const cozy = await spot('a')
   expect(cozy.querySelector('[data-state]')).toHaveTextContent('Living room')
   fireEvent.click(cozy.querySelector('[data-main]')!)
-  expect(cozy.querySelector('[data-state]')).toHaveTextContent('set off')
+  const panel = await screen.findByRole('dialog')
+  expect(within(panel).queryByRole('button', { name: /Set off|Run|Stop/ })).not.toBeInTheDocument()
+  fireEvent.keyDown(panel, { key: 'Escape' })
   const routine = await spot('e')
   expect(routine.querySelector('[data-state]')).toHaveTextContent('running')
+  expect(within(routine).queryByRole('button', { name: /Stop Good night routine/ })).not.toBeInTheDocument()
   fireEvent.click(routine.querySelector('[data-main]')!)
-  fireEvent.click(within(routine).getByRole('button', { name: 'Stop Good night routine' }))
-  await waitFor(() => expect(posts(sent)).toEqual([['scenes/a', {}], ['scenes/e', { stop: true }]]), { timeout: 1500 })
-  await waitFor(() => expect(routine.querySelector('[data-state]')).not.toHaveTextContent('running'))
+  const script = await screen.findByRole('dialog')
+  expect(within(script).queryByRole('button', { name: /Set off|Run|Stop/ })).not.toBeInTheDocument()
+  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 50)))
+  expect(posts(sent)).toEqual([])
 })
 
-it('tells in the details when a scene was set off last', async () => {
-  show(page([at('a', 16, { type: 'scene', ...ref(CINEMA), style: 'tile', colour: 'ocean' })]))
+it('tells in the details when a scene was set off last, read-only', async () => {
+  const sent = show(page([at('a', 16, { type: 'scene', ...ref(CINEMA), style: 'tile', colour: 'ocean' })]))
   const tile = await spot('a')
   expect((tile.querySelector('[data-main]') as HTMLElement).style.background).toContain('linear-gradient')
   fireEvent.contextMenu(tile.querySelector('[data-main]')!)
   expect(await screen.findByRole('dialog')).toHaveTextContent('Not set off yet')
+  expect(posts(sent)).toEqual([])
 })
 
-it('lights the scene of a room set off last, and sets off the one tapped', async () => {
+it('lights the scene of a room set off last without activating anything on click', async () => {
   const sent = show(page([at('c', 16, { type: 'scenes', style: 'bar', title: '', sensors: [ref(BRIGHT), ref(COZY), ref(CINEMA)] }),
     at('d', 120, { type: 'scenes', style: 'grid', title: 'Evening', sensors: [ref(COOKING), ref(CINEMA)] })]))
   const bar = await spot('c')
   expect(bar).toHaveTextContent('Living room')
-  expect(bar.querySelector('[data-member="scene.cozy"]')).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(bar.querySelector('[data-member="scene.cinema"]')!)
-  await waitFor(() => expect(bar.querySelector('[data-member="scene.cinema"]')).toHaveAttribute('aria-pressed', 'true'))
-  expect(bar.querySelector('[data-member="scene.cozy"]')).toHaveAttribute('aria-pressed', 'false')
-  expect(posts(sent)).toEqual([['scenes/c', { member: 'scene.cinema' }]])
+  const cozy = bar.querySelector('[data-member="scene.cozy"]') as HTMLElement
+  const cinema = bar.querySelector('[data-member="scene.cinema"]') as HTMLElement
+  expect(cozy).toHaveClass('is-on')
+  expect(cinema).not.toHaveClass('is-on')
+  expect(within(bar).queryByRole('button')).not.toBeInTheDocument()
+  fireEvent.click(cinema)
+  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 50)))
+  expect(cinema).not.toHaveClass('is-on')
+  expect(posts(sent)).toEqual([])
   expect(await spot('d')).toHaveTextContent('Evening')
 })
 
@@ -160,7 +154,7 @@ it('lights the scene of a room set off last, and sets off the one tapped', async
 // Switches
 // ---------------------------------------------------------------------------
 
-it('says whether a switch is on and what it draws, offline or gone, and flips it at a tap', async () => {
+it('says whether a switch is on and what it draws, offline or gone, and opens details read-only', async () => {
   const sent = show(page([at('f', 16, { type: 'switch', ...ref(COFFEE), style: 'pill' }), at('t', 64, { type: 'switch', ...ref(TV), style: 'outlet' }),
     at('d', 240, { type: 'switch', ...ref(DARK), style: 'chip' }), at('x', 290, { type: 'switch', ...GONE, style: 'pill' })]))
   const coffee = await spot('f')
@@ -168,44 +162,36 @@ it('says whether a switch is on and what it draws, offline or gone, and flips it
   expect((await spot('t')).querySelector('[data-state]')).toHaveTextContent('off')
   expect((await spot('d')).querySelector('[data-state]')).toHaveTextContent('offline')
   expect((await spot('x')).querySelector('[data-state]')).toHaveTextContent('gone')
-  fireEvent.click((await spot('t')).querySelector('[data-main]')!)
-  await waitFor(() => expect((document.querySelector('[data-element="t"] [data-state]') as HTMLElement).textContent).toMatch(/^on/))
-  expect(document.querySelector('[data-element="t"] [data-lit]')).not.toBeNull()
-  fireEvent.click(coffee.querySelector('[data-main]')!)
-  await waitFor(() => expect(posts(sent)).toEqual([['switches/t', { on: true }], ['switches/f', { on: false }]]))
-  fireEvent.click((await spot('d')).querySelector('[data-main]')!)
-  expect(posts(sent)).toHaveLength(2)
-})
-
-it('says "switching" until the house answers', async () => {
-  let release = () => undefined as void
-  const hold = new Promise<void>((resolve) => { release = resolve })
-  show(page([at('f', 16, { type: 'switch', ...ref(TV), style: 'pill' })]), { hold })
-  const tv = await spot('f')
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+  const tv = await spot('t')
   fireEvent.click(tv.querySelector('[data-main]')!)
-  expect(tv.querySelector('[data-state]')).toHaveTextContent('switching …')
-  await act(async () => release())
-  await waitFor(() => expect(tv.querySelector('[data-state]')).toHaveTextContent('on'))
-})
-
-it('asks before a switch goes off where the element says so, and not before it goes on', async () => {
-  const sent = show(page([at('r', 16, { type: 'switch', ...ref(ROUTER), style: 'toggle', confirm: true })]))
-  const router = await spot('r')
-  fireEvent.click(within(router).getByRole('switch', { name: 'Router' }))
-  const asking = await screen.findByRole('dialog')
-  expect(asking).toHaveTextContent('Switch off Router?')
-  fireEvent.click(within(asking).getByRole('button', { name: 'Cancel' }))
+  const details = await screen.findByRole('dialog')
+  expect(within(details).queryByRole('switch')).not.toBeInTheDocument()
+  expect(within(details).queryByRole('button', { name: /Switch/ })).not.toBeInTheDocument()
+  fireEvent.keyDown(details, { key: 'Escape' })
+  fireEvent.click(coffee.querySelector('[data-main]')!)
+  await screen.findByRole('dialog')
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 50)))
   expect(posts(sent)).toEqual([])
-  fireEvent.click(within(router).getByRole('switch', { name: 'Router' }))
-  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch off' }))
-  await waitFor(() => expect(posts(sent)).toEqual([['switches/r', { on: false }]]))
-  await waitFor(() => expect(within(router).getByRole('switch', { name: 'Router' })).toHaveAttribute('aria-checked', 'false'))
-  fireEvent.click(within(router).getByRole('switch', { name: 'Router' }))
-  await waitFor(() => expect(posts(sent)).toEqual([['switches/r', { on: false }], ['switches/r', { on: true }]]))
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect((await spot('t')).querySelector('[data-state]')).toHaveTextContent('off')
 })
 
-it('shows in the details what a switch draws, used today and since when it is on', async () => {
+it('asks nothing and offers no ask-first switch while arranging', async () => {
+  const sent = show(page([at('r', 16, { type: 'switch', ...ref(ROUTER), style: 'toggle', confirm: true })]), { editing: true })
+  const router = await spot('r')
+  expect(within(router).queryByRole('switch')).not.toBeInTheDocument()
+  expect(within(router).getByRole('img', { name: 'Router' })).toBeInTheDocument()
+  expect(within(router).queryByRole('button', { name: 'Ask before switching off' })).not.toBeInTheDocument()
+  // Arranging does not open read-only details either, and never mutates.
+  fireEvent.click(router.querySelector('[data-main]')!)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 50)))
+  expect(posts(sent)).toEqual([])
+  expect(puts(sent)).toEqual([])
+})
+
+it('shows in the details what a switch draws, used today and since when it is on, read-only', async () => {
   const sent = show(page([at('f', 16, { type: 'switch', ...ref(COFFEE), style: 'tile' }), at('r', 200, { type: 'switch', ...ref(ROUTER), style: 'pill' })]))
   const coffee = await spot('f')
   expect(coffee).toHaveTextContent('1.2 kW')
@@ -214,34 +200,45 @@ it('shows in the details what a switch draws, used today and since when it is on
   await waitFor(() => expect(details.querySelector('[data-energy]')).toHaveTextContent('1.23 kWh'))
   expect(details.querySelector('[data-power]')).toHaveTextContent('1.2 kW')
   expect(details).toHaveTextContent('on since')
+  expect(within(details).queryByRole('switch')).not.toBeInTheDocument()
   fireEvent.keyDown(details, { key: 'Escape' })
   fireEvent.contextMenu((await spot('r')).querySelector('[data-main]')!)
   const router = await screen.findByRole('dialog')
   expect(router.querySelector('[data-energy]')).toBeNull()
   expect(sent.filter((one) => one.url.includes('/energy'))).toHaveLength(1)
+  expect(posts(sent)).toEqual([])
 })
 
-it('switches a card together, adds up what it draws, and one of it on its own', async () => {
+it('shows a card of switches read-only with its total power and member details', async () => {
   const sent = show(page([at('k', 16, { type: 'switches', title: 'Office', sensors: [ref(COFFEE), ref(TV), ref(ROUTER), ref(DARK), GONE] })]))
   const card = await spot('k')
   expect(card.querySelector('[data-total]')).toHaveTextContent('together 1.2 kW')
   expect(card.querySelector('[data-member="switch.thrown_away"]')).toHaveTextContent('gone')
-  fireEvent.click(within(card).getByRole('button', { name: 'All off' }))
-  await waitFor(() => expect(posts(sent)).toEqual([['switches/k', { on: false }]]))
-  await waitFor(() => expect(card.querySelector('[data-total]')).toHaveTextContent('together 0 W'))
-  fireEvent.click(within(card).getByRole('switch', { name: 'TV' }))
-  await waitFor(() => expect(posts(sent)[1]).toEqual(['switches/k', { on: true, member: 'switch.tv' }]))
+  expect(within(card).queryByRole('button', { name: /All on|All off/ })).not.toBeInTheDocument()
+  expect(within(card).queryByRole('switch')).not.toBeInTheDocument()
+  fireEvent.click(card.querySelector('[data-member="switch.tv"] button')!)
+  const details = await screen.findByRole('dialog')
+  expect(details).toHaveTextContent('TV')
+  expect(within(details).queryByRole('switch')).not.toBeInTheDocument()
+  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 50)))
+  expect(posts(sent)).toEqual([])
+  expect(card.querySelector('[data-total]')).toHaveTextContent('together 1.2 kW')
 })
 
-it('gives who may only look nothing to switch or set off', async () => {
+it('gives who may only look the same read-only switch state and sends nothing', async () => {
   const sent = show(page([at('f', 16, { type: 'switch', ...ref(COFFEE), style: 'pill' }), at('a', 64, { type: 'scene', ...ref(COZY), style: 'pill' }),
     at('k', 120, { type: 'switches', title: '', sensors: [ref(TV)] }), at('i', 300, { type: 'switch', ...ref(GUESTS), style: 'toggle' })]), { canAct: false, canEdit: false })
-  expect(within(await spot('i')).getByRole('switch', { name: 'Guests here' })).toBeDisabled()
+  expect(within(await spot('i')).getByRole('img', { name: 'Guests here' })).toBeInTheDocument()
+  expect(screen.queryByRole('switch')).not.toBeInTheDocument()
   fireEvent.click((await spot('f')).querySelector('[data-main]')!)
+  await screen.findByRole('dialog')
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
   fireEvent.click((await spot('a')).querySelector('[data-main]')!)
+  await screen.findByRole('dialog')
+  fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
   const card = await spot('k')
   expect(within(card).queryByRole('button', { name: 'All on' })).not.toBeInTheDocument()
-  expect(within(card).getByRole('switch', { name: 'TV' })).toBeDisabled()
+  expect(within(card).queryByRole('switch')).not.toBeInTheDocument()
   expect(posts(sent)).toEqual([])
 })
 
@@ -262,23 +259,21 @@ it('adds a bar for each room the chosen scenes are in', async () => {
     ['scenes', 'bar', ['scene.bright', 'scene.cinema']], ['scenes', 'bar', ['scene.cooking']]])
 })
 
-it('adds switches that ask first, and turns asking on and off while arranging', async () => {
+it('adds switches in the picked style while arranging, without mutation-only ask-first settings', async () => {
   const sent = show(page([]), { editing: true })
   fireEvent.click((await screen.findAllByRole('button', { name: 'Switch' }))[0])
   const dialog = await screen.findByRole('dialog')
   await within(dialog).findByText('Router')
+  expect(within(dialog).queryByRole('checkbox', { name: /Ask before switching off/ })).not.toBeInTheDocument()
   fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'toggle' } })
-  fireEvent.click(within(dialog).getByRole('checkbox', { name: /Ask before switching off/ }))
   fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Router' }))
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))
   await waitFor(() => expect(puts(sent)).toHaveLength(1))
-  expect(lastElements(sent)[0]).toMatchObject({ type: 'switch', style: 'toggle', entity_id: 'switch.router', confirm: true })
+  expect(lastElements(sent)[0]).toMatchObject({ type: 'switch', style: 'toggle', entity_id: 'switch.router' })
+  expect(lastElements(sent)[0]).not.toHaveProperty('confirm')
   const router = await spot(lastElements(sent)[0].id as string)
-  const shield = within(router).getByRole('button', { name: 'Ask before switching off' })
-  expect(shield).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(shield)
-  await waitFor(() => expect(puts(sent)).toHaveLength(2))
-  expect(lastElements(sent)[0]).toMatchObject({ confirm: false })
+  expect(within(router).queryByRole('button', { name: 'Ask before switching off' })).not.toBeInTheDocument()
+  expect(posts(sent)).toEqual([])
 })
 
 it('gives a scene tile another colour while arranging', async () => {

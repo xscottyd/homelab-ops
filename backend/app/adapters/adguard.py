@@ -6,7 +6,6 @@ from typing import Any
 
 from . import demo as fake
 from .base import (
-    Action,
     Adapter,
     AdapterError,
     Context,
@@ -73,19 +72,10 @@ class AdguardAdapter(Adapter):
             secondary=[{"label": "Queries", "value": int(total)}, {"label": "Blocked", "value": int(blocked)}, {"label": "Avg", "value": round(float(stats.get("avg_processing_time") or 0) * 1000), "unit": "ms"}],
             meta={"ring": ring_of(("Blocked", blocked), ("Allowed", total - blocked))},
             metrics=measured({"blocked_percent": share, "queries": total}),
-            actions=[Action(id="enable", label="Enable", icon="play")] if not enabled else [Action(id="disable", label="Pause 5 min", icon="pause", params={"duration": 300000})],
         )
 
     async def action(self, widget_kind: str, action_id: str, params: dict[str, Any], config: dict[str, Any], options: dict[str, Any], ctx: Context) -> str:
-        if action_id not in ("enable", "disable"):
-            raise AdapterError("Unknown action.", code="no_such_action")
-        body: dict[str, Any] = {"enabled": action_id == "enable"}
-        if action_id == "disable":
-            body["duration"] = int(params.get("duration") or 300000)
-        response = await ctx.request("POST", f"{base_url(config)}/control/protection", json_body=body, auth=self._auth(config), verify=not config.get("insecure"))
-        if response.status_code >= 400:
-            raise AdapterError(f"AdGuard Home answered with HTTP {response.status_code}.", code="http_error")
-        return "Protection enabled." if action_id == "enable" else "Protection paused for five minutes."
+        raise AdapterError("AdGuard Home is read-only; protection cannot be changed from nexdeck.", code="read_only")
 
     def demo(self, widget_kind: str, options: dict[str, Any], tick: int) -> WidgetData:
         if widget_kind == "top":
@@ -97,8 +87,7 @@ class AdguardAdapter(Adapter):
                           secondary=[{"label": "Queries", "value": total}, {"label": "Blocked", "value": int(total * share / 100)}, {"label": "Avg", "value": 3, "unit": "ms"}],
                           meta={"ring": ring_of(("Blocked", int(total * share / 100)),
                                                 ("Allowed", total - int(total * share / 100)))},
-                          metrics={"blocked_percent": share, "queries": float(total)},
-                          actions=[Action(id="disable", label="Pause 5 min", icon="pause", params={"duration": 300000})])
+                          metrics={"blocked_percent": share, "queries": float(total)})
 
 
 ADAPTER = AdguardAdapter()

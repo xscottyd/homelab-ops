@@ -95,12 +95,13 @@ function rename(element: HTMLElement, name: string) {
 }
 
 it('shows the name of the page instead of Home Assistant\'s, in the drawing and in the details', async () => {
-  show(page())
+  const sent = show(page())
   const lamp = await spot('lamp')
   expect(lamp).toHaveTextContent('Reading corner')
   expect(lamp).not.toHaveTextContent('Floor lamp')
   fireEvent.contextMenu(lamp.querySelector('[data-lamp]')!)
-  expect(await screen.findByRole('dialog')).toHaveTextContent('Reading corner')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(sent.filter((one) => one.method === 'POST')).toEqual([])
 })
 
 it('gives a lamp, a thermostat, a door and a reading a name of their own with the pencil', async () => {

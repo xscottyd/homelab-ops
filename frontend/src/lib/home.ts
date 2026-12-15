@@ -449,16 +449,6 @@ export interface HomeAnswer {
 /** How a thermostat stands, as an answer or the board's stream says it. */
 export type ClimateState = (Partial<ClimateView> & { missing: false }) | { missing: true }
 
-/** The server's answer to a thermostat being set; ``confirmed`` as with a lamp. */
-export interface ClimateAnswer {
-  ok: true
-  confirmed: boolean
-  climate: ClimateView & { missing: false }
-}
-
-/** What a thermostat is asked: one thing at a time (``HomeClimateBody``). */
-export type ClimateWish = { target: number } | { mode: string } | { preset: string }
-
 /** The news the board's stream brings of a home page (``home_control.HomeLive``). */
 export interface HomeNews {
   page_id: number
@@ -515,13 +505,6 @@ export function temperature(value: number | null | undefined): string {
 /** How a lamp stands, as a switch answers it or the board's stream says it (``home_control``). */
 export type LampState = (Partial<LampInfo> & { missing: false }) | { missing: true }
 
-/** The server's answer to a switch: ``confirmed`` when Home Assistant named the lamp among what changed. */
-export interface SwitchAnswer {
-  ok: true
-  confirmed: boolean
-  light: LampInfo & { missing: false }
-}
-
 /**
  * The page's answer with news of some of its lamps put in. What the news does
  * not say (a name, a room) stays as the page last heard it; a lamp the page
@@ -543,30 +526,6 @@ export interface LightOffer {
   problem: HomeProblem | null
 }
 
-// -- what is asked of a lamp ---------------------------------------------------
-
-/** What a lamp is asked to do, in the words the server takes (``HomeSwitchBody``). */
-export interface LampWish {
-  on?: boolean
-  brightness_pct?: number
-  kelvin?: number
-  hs?: [number, number]
-}
-
-/**
- * Two wishes as one, the later one winning. Off is off and takes nothing
- * with it; anything after an off switches on again. A white and a colour
- * take each other's place, as they do in Home Assistant.
- */
-export function mergeWish(before: LampWish, after: LampWish): LampWish {
-  if (after.on === false) return { on: false }
-  const merged: LampWish = before.on === false ? { ...after } : { ...before, ...after }
-  if (after.kelvin !== undefined) delete merged.hs
-  if (after.hs !== undefined) delete merged.kelvin
-  if (merged.on === undefined && before.on === false) merged.on = true
-  return merged
-}
-
 /** The colour of a hue and saturation at full value, as Home Assistant and Python's ``colorsys`` reckon it. */
 export function hsToRgb(hue: number, saturation: number): [number, number, number] {
   const h = (((hue % 360) + 360) % 360) / 60
@@ -586,66 +545,6 @@ export function rgbToHs([red, green, blue]: [number, number, number]): [number, 
   if (high === 0 || span === 0) return [0, 0]
   const sector = high === r ? ((g - b) / span + 6) % 6 : high === g ? (b - r) / span + 2 : (r - g) / span + 4
   return [Math.round(sector * 60 * 10) / 10, Math.round((span / high) * 1000) / 10]
-}
-
-/** A lamp as it will stand once the wish is done: what the pill and the panel show while it travels. */
-export function withWish(info: LampInfo, wish: LampWish | undefined): LampInfo {
-  if (!wish) return info
-  const on = wish.on ?? (wish.brightness_pct !== undefined || wish.kelvin !== undefined || wish.hs !== undefined ? true : info.on)
-  if (!on) return { ...info, on: false, pct: null }
-  const shown: LampInfo = { ...info, on: true, pct: wish.brightness_pct ?? info.pct ?? (info.dims ? 100 : null) }
-  if (wish.kelvin !== undefined) return { ...shown, kelvin: wish.kelvin, rgb: null, hs: null }
-  if (wish.hs !== undefined) return { ...shown, hs: wish.hs, rgb: hsToRgb(wish.hs[0], wish.hs[1]), kelvin: null }
-  return shown
-}
-
-/**
- * How long a lamp shows what was asked when Home Assistant has not named it
- * among what changed, before it shows what the server knows: a lamp that
- * never came is taken back, one that comes late arrives over the stream first.
- */
-export const SETTLE_MS = 2500
-
-/**
- * Sends one lamp's wishes, the newest winning: while one is on its way, what
- * comes after is gathered into the next, and two leave at least ``gap``
- * apart. Dragging a slider asks a hundred times a second; Home Assistant
- * hears about three times, and always the last.
- */
-export function lampSender(send: (wish: LampWish) => Promise<unknown>, gap = 300, now: () => number = () => Date.now()) {
-  let waiting: LampWish | null = null
-  let travelling = false
-  let last = -Infinity
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const pump = () => {
-    if (travelling || !waiting || timer !== undefined) return
-    const wait = last + gap - now()
-    if (wait > 0) {
-      timer = setTimeout(() => {
-        timer = undefined
-        pump()
-      }, wait)
-      return
-    }
-    const wish = waiting
-    waiting = null
-    travelling = true
-    last = now()
-    void send(wish).finally(() => {
-      travelling = false
-      pump()
-    })
-  }
-  return {
-    ask(wish: LampWish) {
-      waiting = waiting ? mergeWish(waiting, wish) : wish
-      pump()
-    },
-    /** Something is on its way or waiting to go. */
-    busy: () => travelling || waiting !== null,
-    /** A wish waits behind the one on its way; asked from inside ``send``, where that one still travels. */
-    queued: () => waiting !== null,
-  }
 }
 
 /** The colour a lit lamp gives off: its own colour, its white, or a warm white when it says neither. */
@@ -1360,15 +1259,6 @@ export interface CoverOffer {
   problem: HomeProblem | null
 }
 
-/** What a cover or a card of them is asked (``HomeCoverBody``): one thing, perhaps for one cover of a card. */
-export type CoverWish = ({ action: 'open' | 'close' | 'stop' } | { position: number } | { tilt: number } | { scene: number }) & { member?: string }
-
-export interface CoverAnswer {
-  ok: true
-  covers: Record<string, CoverState>
-  refused: { entity_id: string; code: string; message: string }[]
-}
-
 /** The page's answer with news of its covers put in, as for sensors. */
 export function withCovers(answer: HomeAnswer, news: Record<string, CoverState>): HomeAnswer {
   const covers = { ...(answer.covers ?? {}) }
@@ -1522,12 +1412,6 @@ export interface ActionOffer {
   scenes?: ActionInfo[]
   switches?: ActionInfo[]
   problem: HomeProblem | null
-}
-
-export interface ActionAnswer {
-  ok: true
-  actions: Record<string, ActionState>
-  refused: { entity_id: string; code: string; message: string }[]
 }
 
 /** The page's answer with news of its scenes and switches put in, as for sensors. */

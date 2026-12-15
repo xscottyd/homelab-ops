@@ -1,23 +1,22 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { Blinds, ChartLine, Check, DoorOpen, Sparkles, ToggleRight, Droplets, Grid3x3, Heading, House, Lightbulb, MessageSquareWarning, Palette, Pencil, Plus, Radar, Settings2, Thermometer, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { ApiError, get, post, put } from '../../api/client'
+import { ApiError, get, put } from '../../api/client'
 import {
-  alignTo, byHand, climateSpots, controlWidth, freshId, isResizable, isWide, resizeTo, LAMP_STYLES, lampSender, lampSpots, MAX_TEXT, mergeWish, nextSpot, phoneGroups, SETTLE_MS, snap, STAT_HEIGHTS, STAT_WIDTHS, statSize, statSpots, stepTarget,
-  surfaceHeight, withActions, withClimates, withCovers, isScalable, scaleOf, scaleTo,
-  type ActionAnswer, type HomeScene, type HomeScenes, type HomeSwitch, type HomeSwitches, type SceneColour, withLamps, withWish, heightOf, widthOf, pageHints, sensorSpots, type Check as HintCheck, type ReadingRow,
-  type CoverAnswer, type CoverScene, type CoverWish, type HomeCover, type HomeCovers,
-  type Box, type ClimateAnswer, type ClimateInfo, type ClimateStyle, type Guide, type ClimateSensor, type ClimateView, type ClimateWish, type HomeAnswer, type HomeClimate, type HomeElement, type HomeHeading,
-  type HomeLayout, type HomeLight, type HomeStat, type LampInfo, type LampStyle, type LampWish, type StatStyle, type SwitchAnswer,
+  alignTo, climateSpots, controlWidth, freshId, isResizable, isWide, resizeTo, LAMP_STYLES, lampSpots, MAX_TEXT, nextSpot, phoneGroups, snap, STAT_HEIGHTS, STAT_WIDTHS, statSize, statSpots,
+  surfaceHeight, isScalable, scaleOf, scaleTo,
+  type HomeScene, type HomeScenes, type HomeSwitch, type HomeSwitches, type SceneColour, heightOf, widthOf, pageHints, sensorSpots, type Check as HintCheck, type ReadingRow,
+  type CoverScene, type HomeCover, type HomeCovers,
+  type Box, type ClimateInfo, type ClimateStyle, type Guide, type ClimateSensor, type ClimateView, type HomeAnswer, type HomeClimate, type HomeElement, type HomeHeading,
+  type HomeLayout, type HomeLight, type HomeStat, type LampInfo, type LampStyle, type StatStyle,
 } from '../../lib/home'
 import { keepInView } from '../../lib/keepInView'
 import { Spinner } from '../ui'
 import { ClimateControl } from './ClimateControl'
 import { ClimateDetails } from './ClimateDetails'
 import { ClimatePicker } from './ClimatePicker'
-import { LampDetails } from './LampDetails'
 import { lampFace } from './LampFace'
 import { LightPicker } from './LightPicker'
 import { Felt } from './Felt'
@@ -38,7 +37,7 @@ interface Props {
   pageId: number
   editing: boolean
   canEdit: boolean
-  /** May press what stands on the page: switch a lamp. */
+  /** Kept for callers; the home page is read-only and never acts on Home Assistant. */
   canAct: boolean
   onAddPage: () => void
   onSettings: () => void
@@ -99,7 +98,7 @@ function useNarrow(): boolean {
  * stands where belongs to the page and is saved for everyone, a moment after
  * the last change, the way a topology page saves its plan.
  */
-export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettings, onDone }: Props) {
+export function HomePage({ pageId, editing, canEdit, onAddPage, onSettings, onDone }: Props) {
   const { t } = useTranslation()
   const narrow = useNarrow()
   const answer = useQuery({ queryKey: ['home', pageId], queryFn: () => get<HomeAnswer>(`/pages/${pageId}/home`) })
@@ -186,7 +185,7 @@ export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettin
     (id: string, patch: {
       x?: number; y?: number; text?: string; style?: LampStyle | ClimateStyle | StatStyle | string; sensor?: ClimateSensor | null; width?: number
       height?: number; sensors?: ClimateSensor[]; title?: string; rows?: ReadingRow[]; checks?: HintCheck[]; label?: string; name?: string
-      scenes?: CoverScene[]; scale?: number; colour?: SceneColour; confirm?: boolean
+      scenes?: CoverScene[]; scale?: number; colour?: SceneColour
     }) => {
       if (!layout) return
       const changed = (element: HomeElement): HomeElement =>
@@ -200,7 +199,6 @@ export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettin
                 ...('style' in element && patch.style ? { style: patch.style } : {}),
                 ...((element.type === 'contacts' || element.type === 'covers' || element.type === 'scenes' || element.type === 'switches') && patch.sensors ? { sensors: patch.sensors } : {}),
                 ...(element.type === 'scene' && patch.colour ? { colour: patch.colour } : {}),
-                ...((element.type === 'switch' || element.type === 'switches') && patch.confirm !== undefined ? { confirm: patch.confirm } : {}),
                 ...(element.type === 'covers' && patch.scenes ? { scenes: patch.scenes } : {}),
                 ...(patch.scale !== undefined && (element.type === 'contact' || element.type === 'reading' || element.type === 'cover' || element.type === 'scene' ||
                   element.type === 'switch') ? { scale: patch.scale } : {}),
@@ -259,68 +257,11 @@ export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettin
 
   // -- switching, dimming, colouring a lamp ---------------------------------------
 
-  const queryClient = useQueryClient()
-  /** What a lamp was just asked to do, shown until the server has answered (``withWish``). */
-  const [wanted, setWanted] = useState<Record<string, LampWish>>({})
-  const [details, setDetails] = useState<string | null>(null)
-  /** How often each lamp has been asked, so an answer to an older wish does not clear a newer one. */
-  const asks = useRef<Record<string, number>>({})
-  const names = useRef<Record<string, string>>({})
-  // ⚠️ One wish of a lamp after the other, and the newest winning (``lampSender``).
-  // Two taps sent side by side could reach Home Assistant the wrong way round,
-  // and dragging a slider would send a hundred calls a second.
-  const senders = useRef<Record<string, ReturnType<typeof lampSender>>>({})
-  const settle = useCallback((id: string, asked: number) => {
-    if (asks.current[id] !== asked) return
-    setWanted((now) => {
-      const rest = { ...now }
-      delete rest[id]
-      return rest
-    })
-  }, [])
-  const senderOf = useCallback(
-    (id: string) => {
-      const known = senders.current[id]
-      if (known) return known
-      const sender = lampSender(async (wish) => {
-        const asked = asks.current[id]
-        try {
-          const answered = await post<SwitchAnswer>(`/pages/${pageId}/home/lights/${id}`, wish)
-          queryClient.setQueryData<HomeAnswer>(['home', pageId], (old) => (old ? withLamps(old, { [id]: answered.light }) : old))
-          if (sender.queued()) return
-          // Not confirmed: Home Assistant named nothing that changed. The lamp may have been so
-          // already, or it has not answered yet. What was asked shows a moment longer, then the
-          // lamp as the server and the board's stream know it: taken back, if it never came.
-          if (answered.confirmed) settle(id, asked)
-          else window.setTimeout(() => settle(id, asked), SETTLE_MS)
-        } catch (failure) {
-          const code = failure instanceof ApiError ? failure.code : ''
-          const name = names.current[id] ?? ''
-          setNote({ text: t(`homePage.switchProblems.${code}`, { name, defaultValue: t('homePage.switchFailed', { name }) }), level: 'error' })
-          settle(id, asked)
-        }
-      })
-      senders.current[id] = sender
-      return sender
-    },
-    [pageId, queryClient, settle, t],
-  )
-  const ask = useCallback(
-    (element: HomeLight, info: LampInfo, wish: LampWish) => {
-      asks.current[element.id] = (asks.current[element.id] ?? 0) + 1
-      names.current[element.id] = info.name
-      setWanted((now) => ({ ...now, [element.id]: now[element.id] ? mergeWish(now[element.id], wish) : wish }))
-      senderOf(element.id).ask(wish)
-    },
-    [senderOf],
-  )
+  /** A lamp as the page shows it: by the page's own name where it has one. */
   const standing = (element: HomeLight): LampInfo | null => {
     const info = infoOf(element)
-    // The page's own name where it has one, in the drawing, the details and what is said when switching fails.
-    return info ? withWish(element.label ? { ...info, name: element.label } : info, wanted[element.id]) : null
+    return info && element.label ? { ...info, name: element.label } : info
   }
-  const detailed = elements.find((element): element is HomeLight => element.type === 'light' && element.id === details) ?? null
-  const detailedInfo = detailed ? standing(detailed) : null
 
   // -- thermostats from Home Assistant -----------------------------------------
 
@@ -364,65 +305,6 @@ export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettin
     [change],
   )
 
-  // A target is gathered: each tap moves it a step, and one second after the
-  // last one it goes out, so five taps are one call (``set_temperature``).
-  const [targets, setTargets] = useState<Record<string, number>>({})
-  const targetTimers = useRef<Record<string, number>>({})
-  const climateAsks = useRef<Record<string, number>>({})
-  const climateChain = useRef<Record<string, Promise<void>>>({})
-  const settleTarget = useCallback((id: string, asked: number) => {
-    if (climateAsks.current[id] !== asked) return
-    setTargets((now) => {
-      const rest = { ...now }
-      delete rest[id]
-      return rest
-    })
-  }, [])
-  const tell = useCallback(
-    (id: string, name: string, wish: ClimateWish, after?: (answered: ClimateAnswer | null) => void) => {
-      const run = (climateChain.current[id] ?? Promise.resolve()).then(async () => {
-        try {
-          const answered = await post<ClimateAnswer>(`/pages/${pageId}/home/climates/${id}`, wish)
-          queryClient.setQueryData<HomeAnswer>(['home', pageId], (old) => (old ? withClimates(old, { [id]: answered.climate }) : old))
-          after?.(answered)
-        } catch (failure) {
-          const code = failure instanceof ApiError ? failure.code : ''
-          setNote({ text: t(`homePage.climateProblems.${code}`, { name, defaultValue: t('homePage.climateFailed', { name }) }), level: 'error' })
-          after?.(null)
-        }
-      })
-      climateChain.current[id] = run
-    },
-    [pageId, queryClient, t],
-  )
-  /**
-   * A new target for a thermostat, shown at once and sent after ``after``
-   * milliseconds of quiet, or not yet (null) while a finger still moves it.
-   */
-  const aimClimate = useCallback(
-    (element: HomeClimate, info: ClimateView, next: number, after: number | null) => {
-      const asked = (climateAsks.current[element.id] ?? 0) + 1
-      climateAsks.current[element.id] = asked
-      setTargets((now) => ({ ...now, [element.id]: next }))
-      window.clearTimeout(targetTimers.current[element.id])
-      if (after === null) return
-      targetTimers.current[element.id] = window.setTimeout(() => {
-        tell(element.id, info.name, { target: next }, (answered) => {
-          if (!answered || answered.confirmed) settleTarget(element.id, asked)
-          else window.setTimeout(() => settleTarget(element.id, asked), SETTLE_MS)
-        })
-      }, after)
-    },
-    [tell, settleTarget],
-  )
-  const stepClimate = useCallback(
-    (element: HomeClimate, info: ClimateView, steps: number) => {
-      const from = targets[element.id] ?? info.target ?? info.reading ?? (info.min + info.max) / 2
-      aimClimate(element, info, stepTarget(byHand(info), from, steps), GATHER_MS)
-    },
-    [targets, aimClimate],
-  )
-  useEffect(() => () => Object.values(targetTimers.current).forEach((timer) => window.clearTimeout(timer)), [])
   const [climateDetails, setClimateDetails] = useState<string | null>(null)
   const detailedClimate = elements.find((element): element is HomeClimate => element.type === 'climate' && element.id === climateDetails) ?? null
   const detailedClimateInfo = detailedClimate ? climateOf(detailedClimate) : null
@@ -488,40 +370,7 @@ export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettin
     },
     [layout, save],
   )
-  /** Positions asked of covers and not yet answered, by entity id: shown at once, as a lamp shows a wish. */
-  const [coverAims, setCoverAims] = useState<Record<string, number>>({})
-  const aimCover = useCallback((entity: string, position: number | undefined) => {
-    setCoverAims((now) => {
-      const rest = { ...now }
-      if (position === undefined) delete rest[entity]
-      else rest[entity] = position
-      return rest
-    })
-  }, [])
   const [coverDetails, setCoverDetails] = useState<{ element: string; entity: string } | null>(null)
-  const tellCover = useCallback(
-    async (element: HomeCover | HomeCovers, wish: CoverWish) => {
-      const targets = element.type === 'cover' ? [element.entity_id] : wish.member ? [wish.member] : element.sensors.map((one) => one.entity_id)
-      const scene = 'scene' in wish && element.type === 'covers' ? element.scenes?.[wish.scene]?.position : undefined
-      const going = 'position' in wish ? wish.position : 'action' in wish && wish.action !== 'stop' ? (wish.action === 'open' ? 100 : 0) : scene
-      if (going !== undefined) for (const entity of targets) aimCover(entity, going)
-      try {
-        const answered = await post<CoverAnswer>(`/pages/${pageId}/home/covers/${element.id}`, wish)
-        queryClient.setQueryData<HomeAnswer>(['home', pageId], (old) => (old ? withCovers(old, answered.covers) : old))
-        if (answered.refused.length) {
-          const first = answered.refused[0]
-          setNote({ text: t(`homePage.covers.problems.${first.code}`, { defaultValue: first.message }), level: 'error' })
-        }
-      } catch (failure) {
-        const code = failure instanceof ApiError ? failure.code : ''
-        setNote({ text: t(`homePage.covers.problems.${code}`, { defaultValue: failure instanceof ApiError ? failure.message : t('homePage.covers.failed') }), level: 'error' })
-      } finally {
-        // A real cover takes its time: the stream tells where it goes from here.
-        window.setTimeout(() => targets.forEach((entity) => aimCover(entity, undefined)), going !== undefined ? SETTLE_MS : 0)
-      }
-    },
-    [aimCover, pageId, queryClient, t],
-  )
   const coverStates = answer.data?.covers ?? {}
 
   // -- scenes, scripts and switches ---------------------------------------------
@@ -540,35 +389,6 @@ export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettin
       save({ ...layout, elements: [...layout.elements, ...added] }, 0)
     },
     [layout, save],
-  )
-  /** On or off asked of switches and not yet answered, by entity id: "switching …" meanwhile. */
-  const [switchWanted, setSwitchWanted] = useState<Record<string, boolean>>({})
-  const tellAction = useCallback(
-    async (element: HomeScene | HomeScenes | HomeSwitch | HomeSwitches, body: { on?: boolean; member?: string; stop?: boolean }) => {
-      const switching = element.type === 'switch' || element.type === 'switches'
-      const targets = element.type === 'scene' || element.type === 'switch' ? [element.entity_id] : body.member ? [body.member] : element.sensors.map((one) => one.entity_id)
-      if (switching && body.on !== undefined) setSwitchWanted((now) => ({ ...now, ...Object.fromEntries(targets.map((entity) => [entity, body.on as boolean])) }))
-      try {
-        const answered = await post<ActionAnswer>(`/pages/${pageId}/home/${switching ? 'switches' : 'scenes'}/${element.id}`, body)
-        queryClient.setQueryData<HomeAnswer>(['home', pageId], (old) => (old ? withActions(old, answered.actions) : old))
-        if (answered.refused.length) {
-          const first = answered.refused[0]
-          setNote({ text: t(`homePage.switches.problems.${first.code}`, { defaultValue: first.message }), level: 'error' })
-        }
-      } catch (failure) {
-        const code = failure instanceof ApiError ? failure.code : ''
-        setNote({ text: t(`homePage.switches.problems.${code}`, { defaultValue: failure instanceof ApiError ? failure.message : t('homePage.switches.failed') }), level: 'error' })
-      } finally {
-        if (switching) {
-          setSwitchWanted((now) => {
-            const rest = { ...now }
-            for (const entity of targets) delete rest[entity]
-            return rest
-          })
-        }
-      }
-    },
-    [pageId, queryClient, t],
   )
   const actionStates = answer.data?.actions ?? {}
   const detailedCoverElement = elements.find((element): element is HomeCover | HomeCovers => (element.type === 'cover' || element.type === 'covers') && element.id === coverDetails?.element) ?? null
@@ -719,27 +539,25 @@ export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettin
   }
   const draw = (element: HomeElement) =>
     element.type === 'scene' ? (
-      <SceneControl element={element} said={actionStates[element.entity_id]} {...sized(element)} onSetOff={canAct ? (stop) => void tellAction(element, stop ? { stop: true } : {}) : null}
+      <SceneControl element={element} said={actionStates[element.entity_id]} {...sized(element)}
         onStyle={(style) => change(element.id, { style })} onColour={(colour) => change(element.id, { colour })} haName={actionHaName(element)} onLabel={(label) => change(element.id, { label })} />
     ) : element.type === 'scenes' ? (
-      <ScenesCard element={element} actions={actionStates} {...sized(element)} onSetOff={canAct ? (member) => void tellAction(element, { member }) : null}
+      <ScenesCard element={element} actions={actionStates} {...sized(element)}
         onStyle={(style) => change(element.id, { style })} onSensors={() => setActionPicking({ mode: 'scenes', card: element.id })} onTitle={(title) => change(element.id, { title })} />
     ) : element.type === 'switch' ? (
-      <SwitchControl element={element} said={actionStates[element.entity_id]} wanted={switchWanted[element.entity_id]} {...sized(element)} pageId={pageId}
-        onSwitch={canAct ? (on) => void tellAction(element, { on }) : null} onStyle={(style) => change(element.id, { style })} onConfirm={(confirm) => change(element.id, { confirm })}
+      <SwitchControl element={element} said={actionStates[element.entity_id]} {...sized(element)} pageId={pageId}
+        onStyle={(style) => change(element.id, { style })}
         haName={actionHaName(element)} onLabel={(label) => change(element.id, { label })} />
     ) : element.type === 'switches' ? (
-      <SwitchesCard element={element} actions={actionStates} wanted={switchWanted} {...sized(element)} pageId={pageId}
-        onSwitch={canAct ? (on, member) => void tellAction(element, member ? { on, member } : { on }) : null} onConfirm={(confirm) => change(element.id, { confirm })}
+      <SwitchesCard element={element} actions={actionStates} {...sized(element)} pageId={pageId}
         onSensors={() => setActionPicking({ mode: 'switches', card: element.id })} onTitle={(title) => change(element.id, { title })} />
     ) : element.type === 'cover' ? (
-      <CoverControl element={element} said={coverStates[element.entity_id]} aim={coverAims[element.entity_id]} {...sized(element)}
-        onWish={canAct ? (wish) => void tellCover(element, wish) : null} onAim={(position) => aimCover(element.entity_id, position)}
+      <CoverControl element={element} said={coverStates[element.entity_id]} {...sized(element)}
         onDetails={() => setCoverDetails({ element: element.id, entity: element.entity_id })} onStyle={(style) => change(element.id, { style })}
         haName={(() => { const said = coverStates[element.entity_id]; return said && !said.missing && said.name ? said.name : element.name })()}
         onLabel={(label) => change(element.id, { label })} />
     ) : element.type === 'covers' ? (
-      <CoversCard element={element} covers={coverStates} aims={coverAims} {...sized(element)} onWish={canAct ? (wish) => void tellCover(element, wish) : null}
+      <CoversCard element={element} covers={coverStates} {...sized(element)}
         onDetails={(entity) => setCoverDetails({ element: element.id, entity })}
         onStyle={(style) => change(element.id, { style, ...(style === 'scenes' && !element.scenes ? { scenes: defaultScenes(t) } : {}) })}
         onSensors={() => setCoverPicking(element.id)} onTitle={(title) => change(element.id, { title })} />
@@ -764,15 +582,11 @@ export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettin
         onRemove={() => remove(element.id)} onStyle={(style) => change(element.id, { style })} onSensors={() => setStatPicking(element.id)} onTitle={(title) => change(element.id, { title })} />
     ) : element.type === 'climate' ? (
       <ClimateControl element={element} info={climateOf(element)} missing={climateMissing(element)} arranging={arranging} wide={narrow} pageId={pageId} width={controlWidth(element)}
-        target={targets[element.id] ?? climateOf(element)?.target ?? null} setting={targets[element.id] !== undefined}
-        onStep={canAct ? (steps) => { const info = climateOf(element); if (info) stepClimate(element, info, steps) } : undefined}
-        onAim={canAct ? (value, send) => { const info = climateOf(element); if (info) aimClimate(element, info, value, send ? 0 : null) } : undefined}
         onDetails={() => setClimateDetails(element.id)} onRemove={() => remove(element.id)} onSensor={(sensor) => chooseSensor(element, sensor)}
         onStyle={(style) => change(element.id, { style })} haName={climateFromHa(element)?.name || element.name} onLabel={(label) => change(element.id, { label })} />
     ) : element.type === 'light' ? (
       <LampControl element={element} info={standing(element)} missing={missing(element)} arranging={arranging} wide={narrow && isWide(element)} width={controlWidth(element)}
         onRemove={() => remove(element.id)} onStyle={(style) => change(element.id, { style })}
-        onWish={canAct && !arranging ? (info, wish) => ask(element, info, wish) : undefined} onDetails={() => setDetails(element.id)}
         haName={infoOf(element)?.name || element.name} onLabel={(label) => change(element.id, { label })} />
     ) : (
       <HeadingView element={element} arranging={arranging} renaming={renaming === element.id}
@@ -883,23 +697,15 @@ export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettin
         onScene={() => setActionPicking({ mode: 'scenes', card: null })} onSwitch={() => setActionPicking({ mode: 'switches', card: null })}
         onSensor={(kind) => (kind === 'hints' ? addHints() : setSensorPicking({ mode: kind, card: null }))} onHeading={addHeading} guides={guidesOn} onGuides={() => setGuidesOn(!guidesOn)}
         onAddPage={onAddPage} onSettings={onSettings} onDone={onDone} />}
-      {detailed && detailedInfo && canAct && (
-        <LampDetails info={detailedInfo} onWish={(wish) => ask(detailed, detailedInfo, wish)} onClose={() => setDetails(null)} />
-      )}
       {detailedClimate && detailedClimateInfo && (
-        <ClimateDetails info={detailedClimateInfo} target={targets[detailedClimate.id] ?? detailedClimateInfo.target} setting={targets[detailedClimate.id] !== undefined}
-          onStep={canAct ? (steps) => stepClimate(detailedClimate, detailedClimateInfo, steps) : null}
-          onSlide={canAct ? (value) => aimClimate(detailedClimate, detailedClimateInfo, value, GATHER_MS) : null}
-          onWish={canAct ? (wish) => tell(detailedClimate.id, detailedClimateInfo.name, wish) : null}
-          onClose={() => setClimateDetails(null)} history={{ pageId, elementId: detailedClimate.id }} />
+        <ClimateDetails info={detailedClimateInfo} onClose={() => setClimateDetails(null)} history={{ pageId, elementId: detailedClimate.id }} />
       )}
       {detailedCoverElement && coverDetails && (
         <CoverDetails name={(() => {
           const said = coverStates[coverDetails.entity]
           const own = detailedCoverElement.type === 'cover' ? detailedCoverElement.label : ''
           return own || (said && !said.missing && said.name) || coverDetails.entity
-        })()} said={coverStates[coverDetails.entity]} aim={coverAims[coverDetails.entity]}
-          onWish={canAct ? (wish) => void tellCover(detailedCoverElement, detailedCoverElement.type === 'covers' ? { ...wish, member: coverDetails.entity } : wish) : null}
+        })()} said={coverStates[coverDetails.entity]}
           onClose={() => setCoverDetails(null)} />
       )}
       {canEdit && <ActionPicker mode={actionPicking?.mode ?? null} pageId={pageId} card={actionCard} onClose={() => setActionPicking(null)} onAdd={addActions}
@@ -923,22 +729,13 @@ export function HomePage({ pageId, editing, canEdit, canAct, onAddPage, onSettin
   )
 }
 
-/** How long the taps on a thermostat's plus and minus are gathered before the target goes out. */
-const GATHER_MS = 1000
-
-/** How long a finger rests on a lamp before it opens the details. */
-const HOLD_MS = 500
-/** How far a pointer travels before a press becomes a drag. */
-const DRAG_PX = 6
-
 /**
- * A lamp, drawn in its style (``lampFace``). For those who may act on the
- * board a tap switches it, a drag sideways dims it, holding it (or a right
- * click) opens its details; arrow keys dim it too. A lamp Home Assistant
- * cannot reach or no longer has stays still. While the page is arranged it
- * carries two tools: its style, and taking it off the page.
+ * A lamp, drawn in its style (``lampFace``), showing how it stands and
+ * nothing to press. A lamp Home Assistant cannot reach or no longer has
+ * stays still. While the page is arranged it carries two tools: its style,
+ * and taking it off the page.
  */
-function LampControl({ element, info, missing, arranging, wide, width, onRemove, onStyle, onWish, onDetails, haName, onLabel }: {
+function LampControl({ element, info, missing, arranging, wide, width, onRemove, onStyle, haName, onLabel }: {
   element: HomeLight
   info: LampInfo | null
   missing: boolean
@@ -949,8 +746,6 @@ function LampControl({ element, info, missing, arranging, wide, width, onRemove,
   width: number | null
   onRemove: () => void
   onStyle: (style: LampStyle) => void
-  onWish?: (info: LampInfo, wish: LampWish) => void
-  onDetails: () => void
   /** Home Assistant's name, for the pencil's field. */
   haName: string
   onLabel: (label: string) => void
@@ -962,13 +757,8 @@ function LampControl({ element, info, missing, arranging, wide, width, onRemove,
     : info.unavailable ? t('homePage.offline')
     : info.on ? (info.dims && info.pct !== null ? `${info.pct} %` : t('homePage.on'))
     : t('homePage.off')
-  const press = useRef<{ pointer: number; x: number; y: number; from: number; width: number; dragging: boolean; held: boolean; timer?: number; sent?: number } | null>(null)
-  /** Set when a press ended as a drag or a hold, so the click that follows it switches nothing. */
-  const swallow = useRef(false)
-  const [dimming, setDimming] = useState<number | null>(null)
   const [choosing, setChoosing] = useState(false)
   const tools = useRef<HTMLDivElement>(null)
-  useEffect(() => () => window.clearTimeout(press.current?.timer), [])
   // The style menu closes as menus do: Escape, or a press anywhere else.
   useEffect(() => {
     if (!choosing) return
@@ -987,92 +777,10 @@ function LampControl({ element, info, missing, arranging, wide, width, onRemove,
   }, [choosing])
 
   const quiet = missing || Boolean(info?.unavailable)
-  const face = lampFace({ style: element.style, info, name, state, quiet, dimming, wide, width })
-  const title = [name, info?.area, missing ? t('homePage.missing') : info?.unavailable ? t('homePage.unavailable') : onWish ? t('homePage.lampHint') : ''].filter(Boolean).join(' · ')
+  const face = lampFace({ style: element.style, info, name, state, quiet, wide, width })
+  const title = [name, info?.area, missing ? t('homePage.missing') : info?.unavailable ? t('homePage.unavailable') : ''].filter(Boolean).join(' · ')
   const label = [name, state].filter(Boolean).join(', ')
 
-  if (onWish && info && !quiet) {
-    const down = (event: ReactPointerEvent<HTMLButtonElement>) => {
-      if (event.button !== 0) return
-      swallow.current = false
-      // A drag across the whole drawing is the whole range; a small drawing gets a pill's worth to travel.
-      const width = Math.max(160, event.currentTarget.getBoundingClientRect().width || 0)
-      const held = { pointer: event.pointerId, x: event.clientX, y: event.clientY, from: info.on ? (info.pct ?? 100) : 0, width, dragging: false, held: false, timer: 0 }
-      held.timer = window.setTimeout(() => {
-        if (press.current !== held || held.dragging) return
-        held.held = true
-        swallow.current = true
-        onDetails()
-      }, HOLD_MS)
-      press.current = held
-    }
-    const move = (event: ReactPointerEvent<HTMLButtonElement>) => {
-      const held = press.current
-      if (!held || held.pointer !== event.pointerId || held.held || !info.dims) return
-      const dx = event.clientX - held.x
-      if (!held.dragging) {
-        if (Math.abs(dx) < DRAG_PX || Math.abs(dx) < Math.abs(event.clientY - held.y)) return
-        held.dragging = true
-        swallow.current = true
-        window.clearTimeout(held.timer)
-        try {
-          event.currentTarget.setPointerCapture(event.pointerId)
-        } catch {
-          // A pointer that is already gone has nothing to capture.
-        }
-      }
-      const pct = Math.min(100, Math.max(1, Math.round(held.from + (dx / held.width) * 100)))
-      setDimming(pct)
-      // A finger resting past the end moves on and on; the lamp hears each brightness once.
-      if (pct === held.sent) return
-      held.sent = pct
-      onWish(info, { brightness_pct: pct })
-    }
-    const up = () => {
-      window.clearTimeout(press.current?.timer)
-      press.current = null
-      setDimming(null)
-    }
-    const key = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-      if (!info.dims) return
-      const step = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 10 : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -10 : 0
-      if (!step) return
-      event.preventDefault()
-      onWish(info, { brightness_pct: Math.min(100, Math.max(1, (info.on ? (info.pct ?? 100) : 0) + step)) })
-    }
-    return (
-      <button
-        type="button"
-        className={`lamp-control ${face.className} cursor-pointer touch-pan-y select-none`}
-        style={face.style}
-        data-lamp={element.entity_id}
-        data-style={element.style}
-        title={title}
-        aria-label={label}
-        aria-pressed={info.on}
-        aria-haspopup="dialog"
-        onPointerDown={down}
-        onPointerMove={move}
-        onPointerUp={up}
-        onPointerCancel={up}
-        onKeyDown={key}
-        onContextMenu={(event) => {
-          event.preventDefault()
-          up()
-          onDetails()
-        }}
-        onClick={() => {
-          if (swallow.current) {
-            swallow.current = false
-            return
-          }
-          onWish(info, { on: !info.on })
-        }}
-      >
-        {face.children}
-      </button>
-    )
-  }
   return (
     // ⚠️ The tools stand beside the drawing, not in it: a pill and a slider clip what reaches past their edge.
     <div ref={tools} className={`relative ${wide ? 'w-full' : 'w-fit'}`}>

@@ -43,7 +43,6 @@ export function ActionPicker({ mode, pageId, card, onClose, onAdd, onChange }: P
   const [query, setQuery] = useState('')
   const [chosen, setChosen] = useState<string[]>([])
   const [title, setTitle] = useState('')
-  const [confirm, setConfirm] = useState(false)
   useEffect(() => {
     if (!mode) return
     let kept = 'pill'
@@ -56,7 +55,6 @@ export function ActionPicker({ mode, pageId, card, onClose, onAdd, onChange }: P
     setQuery('')
     setTitle(card?.title ?? '')
     setChosen(card ? card.sensors.map((one) => one.entity_id) : [])
-    setConfirm(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, card])
   const things = useMemo(() => (mode === 'scenes' ? offer.data?.scenes : offer.data?.switches) ?? [], [offer.data, mode])
@@ -93,9 +91,9 @@ export function ActionPicker({ mode, pageId, card, onClose, onAdd, onChange }: P
     } else if (mode === 'scenes') {
       onAdd(picked.map((one) => ({ type: 'scene', ...ref(one), style: style as SceneStyle })))
     } else if (style === 'group') {
-      onAdd([{ type: 'switches', sensors: picked.slice(0, MAX_ACTIONS).map(ref), title: name, ...(confirm ? { confirm } : {}) }])
+      onAdd([{ type: 'switches', sensors: picked.slice(0, MAX_ACTIONS).map(ref), title: name }])
     } else {
-      onAdd(picked.map((one) => ({ type: 'switch', ...ref(one), style: style as SwitchStyle, ...(confirm ? { confirm } : {}) })))
+      onAdd(picked.map((one) => ({ type: 'switch', ...ref(one), style: style as SwitchStyle })))
     }
   }
 
@@ -123,12 +121,6 @@ export function ActionPicker({ mode, pageId, card, onClose, onAdd, onChange }: P
           <label className="grid gap-1 text-sm">
             <span className="text-muted">{t('homePage.stats.cardTitle')}</span>
             <input className="input" value={title} maxLength={80} placeholder={mode === 'scenes' ? t('homePage.scenes.titleHint') : t('homePage.switches.group')} onChange={(event) => setTitle(event.target.value)} />
-          </label>
-        )}
-        {mode === 'switches' && !card && (
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" className="accent-[var(--nd-accent)] w-4 h-4" checked={confirm} onChange={(event) => setConfirm(event.target.checked)} />
-            {t('homePage.switches.askFirstLong')}
           </label>
         )}
         <label className="input flex items-center gap-2">

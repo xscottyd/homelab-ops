@@ -1,4 +1,4 @@
-"""Home pages: a free surface of Home Assistant controls (lamps, thermostats, covers, sensors, statistics), and what stands where on it."""
+"""Home pages: a free, read-only surface of Home Assistant telemetry (lamps, thermostats, covers, sensors, statistics), and what stands where on it."""
 
 from __future__ import annotations
 
@@ -18,15 +18,8 @@ from ..deps import (
     require_board_id,
     require_integration,
 )
-from ..models import ActionLog, Integration, Page
-from ..schemas import (
-    HomeClimateBody,
-    HomeCoverBody,
-    HomeLayoutBody,
-    HomeSceneBody,
-    HomeSwitchBody,
-    HomeToggleBody,
-)
+from ..models import Integration, Page
+from ..schemas import HomeLayoutBody
 from ..services import (
     hass_covers,
     hass_registry,
@@ -38,7 +31,6 @@ from ..services import (
 from ..services import home as home_service
 from ..services.collector import collector
 from ..services.home_control import home_live
-from ..services.notify import emit
 from ..services.sse import board_topic, hub
 
 router = APIRouter(prefix="/api/v1", tags=["home"])
@@ -169,10 +161,6 @@ def _viewed(db: DbSession, page_id: int, request: Request, user, kind: str, elem
     return element, integration, _connection_problem(integration)
 
 
-def _said(data: dict[str, Any]) -> str:
-    return " with " + ", ".join(f"{key} {value}" for key, value in data.items()) if data else ""
-
-
 def _find(offered: list[dict[str, Any]], element: dict[str, Any]) -> dict[str, Any] | None:
     """The lamp an element stands for: by its registry id, else by the entity id it was placed with."""
     for light in offered:
@@ -186,8 +174,8 @@ async def read_home(page_id: int, request: Request, user: OptionalUser, db: DbSe
     """The arrangement, how its lamps stand, and what is wrong with the connection if anything.
 
     A connection that is gone, switched off or not answering is an answer, not
-    an error: the page keeps what stands on it and says why its controls are
-    quiet. A lamp is found by its registry id first, so renaming it in Home
+    an error: the page keeps what stands on it and says why its readings are
+    missing. A lamp is found by its registry id first, so renaming it in Home
     Assistant does not take it off the page.
     """
     page = _home_page(db, page_id)
@@ -243,81 +231,6 @@ async def offer_lights(page_id: int, user: CurrentUser, db: DbSession) -> dict:
         return {"lights": [], "problem": _problem(failure.code, failure.message, failure.hint)}
 
 
-@router.post("/pages/{page_id}/home/lights/{element_id}", summary="Switch a lamp on a home page")
-async def switch_light(page_id: int, element_id: str, body: HomeSwitchBody, request: Request, user: OptionalUser, db: DbSession) -> dict:
-    """Needs the act permission on the board, or a display that allows actions, like the actions of a card.
-
-    The browser names the element and on or off. Which entity that is, and
-    which service, the server decides from the page and Home Assistant's
-    registry; only ``home_control.SERVICES`` are ever called. Every call that
-    reaches Home Assistant goes into the action log, a failed one too.
-    """
-    page = _home_page(db, page_id)
-    kiosk = kiosk_from_request(request, db)
-    board, permission = board_for_viewer_id(db, page.board_id, user, kiosk)
-    if permission not in ("act", "owner"):
-        raise error("forbidden", "You may look at this page, but not switch anything on it.", status.HTTP_403_FORBIDDEN)
-    stored = page.home or {}
-    layout = home_service.clean_layout(stored, stored.get("integration_id"))
-    element = next((item for item in layout["elements"] if item["id"] == element_id and item["type"] == "light"), None)
-    if element is None:
-        raise error("not_found", "There is no such lamp on this page.", status.HTTP_404_NOT_FOUND)
-    integration = db.get(Integration, layout["integration_id"]) if layout["integration_id"] else None
-    problem = _connection_problem(integration)
-    if problem is not None or integration is None:
-        raise error(problem["code"] if problem else "no_integration", problem["message"] if problem else "", status.HTTP_409_CONFLICT)
-    try:
-        lamp = _find(await _offered(integration), element)
-    except AdapterError as failure:
-        raise error(failure.code, failure.message, status.HTTP_502_BAD_GATEWAY) from failure
-    if lamp is None:
-        raise error("lamp_missing", "This lamp is no longer in Home Assistant, or it is hidden there.", status.HTTP_409_CONFLICT)
-    if lamp["unavailable"]:
-        raise error("lamp_unavailable", f"Home Assistant cannot reach {lamp['name']} right now.", status.HTTP_409_CONFLICT)
-
-    try:
-        domain, service, data = home_control.service_for(lamp, on=body.on, brightness_pct=body.brightness_pct, kelvin=body.kelvin, hs=body.hs)
-    except AdapterError as failure:
-        raise error(failure.code, failure.message, status.HTTP_409_CONFLICT) from failure
-    entity_id = lamp["entity_id"]
-    actor = user.username if user else f"kiosk:{kiosk.name}" if kiosk else "?"
-    _adapter, config, ctx = await collector.resolve_integration(integration.id)
-    ok, changed = True, []
-    try:
-        if collector.is_demo(integration):
-            switched = home_control.switch_demo(ctx.cache, entity_id, service, data)
-            changed = [switched] if switched else []
-            message = f"Demo mode: {domain}.{service} for {entity_id}{_said(data)}."
-        else:
-            changed = await home_control.call(config, ctx, domain, service, entity_id, data)
-            message = f"{domain}.{service} called for {entity_id}{_said(data)}."
-    except AdapterError as failure:
-        ok, message, code = False, failure.message, failure.code
-    db.add(ActionLog(user_id=user.id if user else None, actor=actor, widget_id=None, integration_id=integration.id,
-                     action=f"{domain}.{service}", params={"entity_id": entity_id, "page_id": page.id, **data}, ok=ok, message=message[:400]))
-    db.commit()
-    title = f"{domain}.{service} on {lamp['name']}"
-    if not ok:
-        emit("action_failed", f"{title} failed", message, level="warn", user_ids=[user.id] if user else None, integration_id=integration.id)
-        logger.warning("Lamp %s on home page %r of board %r could not be switched by %s: %s", entity_id, page.name, board.slug, actor, message)
-        raise error(code, message, status.HTTP_502_BAD_GATEWAY)
-    logger.info("Lamp %s on home page %r of board %r switched by %s: %s", entity_id, page.name, board.slug, actor, message)
-    # No "action_done" notice, unlike a card's action: the lamp on the page is the answer, and a bell
-    # that rang at every light switch would drown out what it is for. A failure does ring (above).
-    state = next((item for item in changed if item.get("entity_id") == entity_id), None)
-    if state is None:
-        # Home Assistant names only what changed: a lamp that was on already is not in the list, and
-        # neither is one that has not answered yet. The page shows what was asked a moment longer and
-        # then the lamp as the server knows it (``HomePage``).
-        return {"ok": True, "confirmed": False, "light": {**lamp, "missing": False}}
-    live = ctx.cache.get("hass_states")
-    if isinstance(live, dict):
-        live[entity_id] = state
-    # Every other page this lamp stands on, open in another browser, hears of it too.
-    home_live.touched(integration.id, ctx.cache, entity_id, state)
-    return {"ok": True, "confirmed": True, "light": {**lamp, **hass_registry.light_state(state), "missing": False}}
-
-
 @router.get("/pages/{page_id}/home/climates", summary="The thermostats and temperature sensors a home page can offer")
 async def offer_climates(page_id: int, user: CurrentUser, db: DbSession) -> dict:
     """Every thermostat of the page's connection, and the temperature sensors to read a room by.
@@ -337,79 +250,6 @@ async def offer_climates(page_id: int, user: CurrentUser, db: DbSession) -> dict
     except AdapterError as failure:
         return {"climates": [], "sensors": [], "problem": _problem(failure.code, failure.message, failure.hint)}
     return {"climates": thermostats, "sensors": sensors, "problem": None}
-
-
-@router.post("/pages/{page_id}/home/climates/{element_id}", summary="Set a thermostat on a home page")
-async def set_climate(page_id: int, element_id: str, body: HomeClimateBody, request: Request, user: OptionalUser, db: DbSession) -> dict:
-    """A target, a mode or a preset for a thermostat on the page; the same rights and checks as a lamp.
-
-    Only ``set_temperature``, ``set_hvac_mode`` and ``set_preset_mode`` are
-    called, with what the thermostat itself says it takes
-    (``home_control.climate_service_for``).
-    """
-    page = _home_page(db, page_id)
-    kiosk = kiosk_from_request(request, db)
-    board, permission = board_for_viewer_id(db, page.board_id, user, kiosk)
-    if permission not in ("act", "owner"):
-        raise error("forbidden", "You may look at this page, but not switch anything on it.", status.HTTP_403_FORBIDDEN)
-    stored = page.home or {}
-    layout = home_service.clean_layout(stored, stored.get("integration_id"))
-    element = next((item for item in layout["elements"] if item["id"] == element_id and item["type"] == "climate"), None)
-    if element is None:
-        raise error("not_found", "There is no such thermostat on this page.", status.HTTP_404_NOT_FOUND)
-    integration = db.get(Integration, layout["integration_id"]) if layout["integration_id"] else None
-    problem = _connection_problem(integration)
-    if problem is not None or integration is None:
-        raise error(problem["code"] if problem else "no_integration", problem["message"] if problem else "", status.HTTP_409_CONFLICT)
-    try:
-        thermostats, sensors = await _thermostats(integration)
-    except AdapterError as failure:
-        raise error(failure.code, failure.message, status.HTTP_502_BAD_GATEWAY) from failure
-    thermostat = _find(thermostats, element)
-    if thermostat is None:
-        raise error("climate_missing", "This thermostat is no longer in Home Assistant, or it is hidden there.", status.HTTP_409_CONFLICT)
-    if thermostat["unavailable"]:
-        raise error("climate_unavailable", f"Home Assistant cannot reach {thermostat['name']} right now.", status.HTTP_409_CONFLICT)
-    try:
-        domain, service, data = home_control.climate_service_for(thermostat, target=body.target, mode=body.mode, preset=body.preset)
-    except AdapterError as failure:
-        raise error(failure.code, failure.message, status.HTTP_409_CONFLICT) from failure
-
-    entity_id = thermostat["entity_id"]
-    actor = user.username if user else f"kiosk:{kiosk.name}" if kiosk else "?"
-    _adapter, config, ctx = await collector.resolve_integration(integration.id)
-    ok, changed = True, []
-    try:
-        if collector.is_demo(integration):
-            switched = home_control.switch_demo(ctx.cache, entity_id, service, data)
-            changed = [switched] if switched else []
-            message = f"Demo mode: {domain}.{service} for {entity_id}{_said(data)}."
-        else:
-            changed = await home_control.call(config, ctx, domain, service, entity_id, data)
-            message = f"{domain}.{service} called for {entity_id}{_said(data)}."
-    except AdapterError as failure:
-        ok, message, code = False, failure.message, failure.code
-    db.add(ActionLog(user_id=user.id if user else None, actor=actor, widget_id=None, integration_id=integration.id,
-                     action=f"{domain}.{service}", params={"entity_id": entity_id, "page_id": page.id, **data}, ok=ok, message=message[:400]))
-    db.commit()
-    if not ok:
-        emit("action_failed", f"{domain}.{service} on {thermostat['name']} failed", message, level="warn",
-             user_ids=[user.id] if user else None, integration_id=integration.id)
-        logger.warning("Thermostat %s on home page %r of board %r could not be set by %s: %s", entity_id, page.name, board.slug, actor, message)
-        raise error(code, message, status.HTTP_502_BAD_GATEWAY)
-    # No bell, as with a lamp: the thermostat on the page is the answer.
-    logger.info("Thermostat %s on home page %r of board %r set by %s: %s", entity_id, page.name, board.slug, actor, message)
-    state = next((item for item in changed if item.get("entity_id") == entity_id), None)
-    wanted = element.get("sensor")
-    sensor = _find(sensors, wanted) if wanted else None
-    if state is None:
-        return {"ok": True, "confirmed": False, "climate": home_control.climate_view(thermostat, sensor, wanted)}
-    live = ctx.cache.get("hass_states")
-    if isinstance(live, dict):
-        live[entity_id] = state
-    home_live.touched(integration.id, ctx.cache, entity_id, state)
-    now = {**thermostat, **hass_registry.climate_state(state, thermostat.get("unit", "°C"))}
-    return {"ok": True, "confirmed": True, "climate": home_control.climate_view(now, sensor, wanted)}
 
 
 @router.get("/pages/{page_id}/home/scenes", summary="The scenes and scripts a home page can offer")
@@ -434,99 +274,6 @@ async def offer_switches(page_id: int, user: CurrentUser, db: DbSession) -> dict
         return {"switches": await _actions(integration, hass_switches.SWITCHES), "problem": None}
     except AdapterError as failure:
         return {"switches": [], "problem": _problem(failure.code, failure.message, failure.hint)}
-
-
-async def _set_off(db: DbSession, page: Page, element_id: str, kinds: tuple[str, str], member: str | None, request: Request, user, wish: dict[str, Any]) -> dict:
-    """Set off scenes or switch switches of an element, or the one of a card ``member`` names, as covers are moved."""
-    kiosk = kiosk_from_request(request, db)
-    board, permission = board_for_viewer_id(db, page.board_id, user, kiosk)
-    if permission not in ("act", "owner"):
-        raise error("forbidden", "You may look at this page, but not switch anything on it.", status.HTTP_403_FORBIDDEN)
-    stored = page.home or {}
-    layout = home_service.clean_layout(stored, stored.get("integration_id"))
-    element = next((item for item in layout["elements"] if item["id"] == element_id and item["type"] in kinds), None)
-    if element is None:
-        raise error("not_found", "There is no such element on this page.", status.HTTP_404_NOT_FOUND)
-    placed = home_control.actions_of(element)
-    if member is not None:
-        placed = [one for one in placed if one["entity_id"] == member]
-        if element["type"] != kinds[1] or not placed:
-            raise error("not_found", "There is no such one on this card.", status.HTTP_404_NOT_FOUND)
-    elif element["type"] == "scenes":
-        # A card of scenes sets off the one it is asked for, never all of them at once.
-        raise error("not_found", "Name the scene of the card to set off.", status.HTTP_404_NOT_FOUND)
-    integration = db.get(Integration, layout["integration_id"]) if layout["integration_id"] else None
-    problem = _connection_problem(integration)
-    if problem is not None or integration is None:
-        raise error(problem["code"] if problem else "no_integration", problem["message"] if problem else "", status.HTTP_409_CONFLICT)
-    domains = hass_switches.TRIGGERS if kinds[0] == "scene" else hass_switches.SWITCHES
-    try:
-        offered = await _actions(integration, domains)
-    except AdapterError as failure:
-        raise error(failure.code, failure.message, status.HTTP_502_BAD_GATEWAY) from failure
-    actor = user.username if user else f"kiosk:{kiosk.name}" if kiosk else "?"
-    _adapter, config, ctx = await collector.resolve_integration(integration.id)
-    answered: dict[str, dict[str, Any]] = {}
-    refused: list[dict[str, str]] = []
-    for one in placed:
-        thing = _find(offered, one)
-        if thing is None:
-            refused.append({"entity_id": one["entity_id"], "code": "action_missing", "message": f"{one['name']} is no longer in Home Assistant, or it is hidden there."})
-            continue
-        if thing["unavailable"]:
-            refused.append({"entity_id": one["entity_id"], "code": "action_unavailable", "message": f"Home Assistant cannot reach {thing['name']} right now."})
-            continue
-        domain, service, data = hass_switches.service_for(thing, **wish)
-        entity_id = thing["entity_id"]
-        ok, changed = True, []
-        try:
-            if collector.is_demo(integration):
-                switched = home_control.switch_demo(ctx.cache, entity_id, service, data)
-                changed = [switched] if switched else []
-                message = f"Demo mode: {domain}.{service} for {entity_id}."
-            else:
-                changed = await home_control.call(config, ctx, domain, service, entity_id, data)
-                message = f"{domain}.{service} called for {entity_id}."
-        except AdapterError as failure:
-            ok, message = False, failure.message
-            refused.append({"entity_id": one["entity_id"], "code": failure.code, "message": failure.message})
-        db.add(ActionLog(user_id=user.id if user else None, actor=actor, widget_id=None, integration_id=integration.id,
-                         action=f"{domain}.{service}", params={"entity_id": entity_id, "page_id": page.id}, ok=ok, message=message[:400]))
-        if not ok:
-            emit("action_failed", f"{domain}.{service} on {thing['name']} failed", message, level="warn", user_ids=[user.id] if user else None,
-                 integration_id=integration.id)
-            logger.warning("%s on home page %r of board %r failed for %s: %s", entity_id, page.name, board.slug, actor, message)
-            continue
-        logger.info("%s on home page %r of board %r: %s by %s", entity_id, page.name, board.slug, message, actor)
-        state = next((item for item in changed if item.get("entity_id") == entity_id), None)
-        if state is not None:
-            live = ctx.cache.get("hass_states")
-            if isinstance(live, dict):
-                live[entity_id] = state
-            home_live.touched(integration.id, ctx.cache, entity_id, state)
-            states = ctx.cache.get("hass_states") or ctx.cache.get("hass_demo_states") or {}
-            answered[one["entity_id"]] = {**thing, **hass_switches.action_state(entity_id, state),
-                                          "power": hass_switches._power_of(thing.get("power_entity"), states), "missing": False}
-        else:
-            answered[one["entity_id"]] = {**thing, "missing": False}
-    db.commit()
-    if refused and not answered:
-        first = refused[0]
-        bad = status.HTTP_409_CONFLICT if first["code"] in ("action_missing", "action_unavailable") else status.HTTP_502_BAD_GATEWAY
-        raise error(first["code"], first["message"], bad)
-    return {"ok": True, "actions": answered, "refused": refused}
-
-
-@router.post("/pages/{page_id}/home/scenes/{element_id}", summary="Set off a scene or a script on a home page")
-async def set_off_scene(page_id: int, element_id: str, body: HomeSceneBody, request: Request, user: OptionalUser, db: DbSession) -> dict:
-    """Only ``scene.turn_on``, ``script.turn_on`` and ``script.turn_off`` (``stop``); a card sets off the one ``member`` names."""
-    return await _set_off(db, _home_page(db, page_id), element_id, ("scene", "scenes"), body.member, request, user, {"stop": body.stop})
-
-
-@router.post("/pages/{page_id}/home/switches/{element_id}", summary="Switch a switch, or the switches of a card, on a home page")
-async def switch_switches(page_id: int, element_id: str, body: HomeToggleBody, request: Request, user: OptionalUser, db: DbSession) -> dict:
-    """Only ``turn_on`` and ``turn_off`` of ``switch`` and ``input_boolean``; a card switches all of them, or the one ``member`` names."""
-    return await _set_off(db, _home_page(db, page_id), element_id, ("switch", "switches"), body.member, request, user, {"on": body.on})
 
 
 @router.get("/pages/{page_id}/home/switches/{element_id}/energy", summary="What a switch's device used today")
@@ -566,100 +313,6 @@ async def offer_covers(page_id: int, user: CurrentUser, db: DbSession) -> dict:
         return {"covers": await _covers(integration), "problem": None}
     except AdapterError as failure:
         return {"covers": [], "problem": _problem(failure.code, failure.message, failure.hint)}
-
-
-@router.post("/pages/{page_id}/home/covers/{element_id}", summary="Move a cover, or the covers of a card, on a home page")
-async def move_covers(page_id: int, element_id: str, body: HomeCoverBody, request: Request, user: OptionalUser, db: DbSession) -> dict:
-    """The same rights and checks as a lamp; only the five cover services of ``home_control.SERVICES``.
-
-    A card of covers moves all of them, or the one ``member`` names; a
-    position of the card's own sends each to it. A cover that is gone or
-    cannot be reached is said and left, the others still go; each call is in
-    the action log.
-    """
-    page = _home_page(db, page_id)
-    kiosk = kiosk_from_request(request, db)
-    board, permission = board_for_viewer_id(db, page.board_id, user, kiosk)
-    if permission not in ("act", "owner"):
-        raise error("forbidden", "You may look at this page, but not switch anything on it.", status.HTTP_403_FORBIDDEN)
-    stored = page.home or {}
-    layout = home_service.clean_layout(stored, stored.get("integration_id"))
-    element = next((item for item in layout["elements"] if item["id"] == element_id and item["type"] in home_control.COVER_KINDS), None)
-    if element is None:
-        raise error("not_found", "There is no such cover on this page.", status.HTTP_404_NOT_FOUND)
-    placed = home_control.covers_of(element)
-    if body.member is not None:
-        placed = [one for one in placed if one["entity_id"] == body.member]
-        if element["type"] != "covers" or not placed:
-            raise error("not_found", "There is no such cover on this card.", status.HTTP_404_NOT_FOUND)
-    position, action = body.position, body.action
-    if body.scene is not None:
-        scenes = element.get("scenes") or []
-        if element["type"] != "covers" or body.scene >= len(scenes):
-            raise error("not_found", "This card has no such position.", status.HTTP_404_NOT_FOUND)
-        position = scenes[body.scene]["position"]
-    integration = db.get(Integration, layout["integration_id"]) if layout["integration_id"] else None
-    problem = _connection_problem(integration)
-    if problem is not None or integration is None:
-        raise error(problem["code"] if problem else "no_integration", problem["message"] if problem else "", status.HTTP_409_CONFLICT)
-    try:
-        offered = await _covers(integration)
-    except AdapterError as failure:
-        raise error(failure.code, failure.message, status.HTTP_502_BAD_GATEWAY) from failure
-    actor = user.username if user else f"kiosk:{kiosk.name}" if kiosk else "?"
-    _adapter, config, ctx = await collector.resolve_integration(integration.id)
-    answered: dict[str, dict[str, Any]] = {}
-    refused: list[dict[str, str]] = []
-    for one in placed:
-        cover = _find(offered, one)
-        if cover is None:
-            refused.append({"entity_id": one["entity_id"], "code": "cover_missing", "message": f"{one['name']} is no longer in Home Assistant, or it is hidden there."})
-            continue
-        if cover["unavailable"]:
-            refused.append({"entity_id": one["entity_id"], "code": "cover_unavailable", "message": f"Home Assistant cannot reach {cover['name']} right now."})
-            continue
-        try:
-            domain, service, data = hass_covers.service_for(cover, action=action, position=position, tilt=body.tilt)
-        except AdapterError as failure:
-            refused.append({"entity_id": one["entity_id"], "code": failure.code, "message": failure.message})
-            continue
-        entity_id = cover["entity_id"]
-        ok, changed = True, []
-        try:
-            if collector.is_demo(integration):
-                switched = home_control.switch_demo(ctx.cache, entity_id, service, data)
-                changed = [switched] if switched else []
-                message = f"Demo mode: {domain}.{service} for {entity_id}{_said(data)}."
-            else:
-                changed = await home_control.call(config, ctx, domain, service, entity_id, data)
-                message = f"{domain}.{service} called for {entity_id}{_said(data)}."
-        except AdapterError as failure:
-            ok, message = False, failure.message
-            refused.append({"entity_id": one["entity_id"], "code": failure.code, "message": failure.message})
-        db.add(ActionLog(user_id=user.id if user else None, actor=actor, widget_id=None, integration_id=integration.id,
-                         action=f"{domain}.{service}", params={"entity_id": entity_id, "page_id": page.id, **data}, ok=ok, message=message[:400]))
-        if not ok:
-            emit("action_failed", f"{domain}.{service} on {cover['name']} failed", message, level="warn", user_ids=[user.id] if user else None,
-                 integration_id=integration.id)
-            logger.warning("Cover %s on home page %r of board %r could not be moved by %s: %s", entity_id, page.name, board.slug, actor, message)
-            continue
-        logger.info("Cover %s on home page %r of board %r moved by %s: %s", entity_id, page.name, board.slug, actor, message)
-        state = next((item for item in changed if item.get("entity_id") == entity_id), None)
-        if state is not None:
-            live = ctx.cache.get("hass_states")
-            if isinstance(live, dict):
-                live[entity_id] = state
-            home_live.touched(integration.id, ctx.cache, entity_id, state)
-            answered[one["entity_id"]] = {**cover, **hass_covers.cover_state(state), "missing": False}
-        else:
-            answered[one["entity_id"]] = {**cover, "missing": False}
-    db.commit()
-    if refused and not answered:
-        first = refused[0]
-        bad = status.HTTP_409_CONFLICT if first["code"] in ("cover_missing", "cover_unavailable", "not_supported") else status.HTTP_502_BAD_GATEWAY
-        raise error(first["code"], first["message"], bad)
-    # No bell on success, as with a lamp: the cover on the page is the answer.
-    return {"ok": True, "covers": answered, "refused": refused}
 
 
 @router.get("/pages/{page_id}/home/contacts", summary="The doors and windows a home page can show")

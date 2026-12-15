@@ -1,28 +1,21 @@
-"""Scenes, scripts and switches on a home page.
+"""Scenes, scripts and switches on a home page are read-only.
 
 What is offered (a Hue scene with its room, a script that runs, a switch
-with what its device draws), what a page keeps of each of the four
-elements, and that setting one off calls nothing but its own service: a
-scene, a script started or stopped, a switch on or off, for one element,
-one of a card, or every switch of a card. The demo house stands in for a
-real one, and respx for its REST API.
+with what its device draws), what a page keeps of each of the four elements,
+and that their dedicated POST routes are gone and reach nothing in Home
+Assistant. The demo house stands in for a real one, and respx for its REST API.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import json
 
 import httpx
 import pytest
 import respx
 from fastapi.testclient import TestClient
-from sqlalchemy import select
 
-from app.adapters.base import AdapterError
-from app.db import db_session
-from app.models import ActionLog
-from app.services import hass_registry, hass_switches, home, home_control
+from app.services import hass_registry, hass_switches, home
 from app.services.collector import collector
 from app.services.home_control import home_live
 from app.services.sse import board_topic, hub
@@ -30,7 +23,7 @@ from app.services.sse import board_topic, hub
 from .clock import midday  # noqa: F401 - a fixture, used by name
 from .conftest import CSRF, create_user, login, setup_admin
 from .test_home_page import _board, _demo_page, _hass, _made
-from .test_home_switch import HA, _drain, _Recording
+from .test_home_switch import _drain
 
 COZY = {"rid": "r-scene-cozy", "entity_id": "scene.living_room_cozy", "name": "Cozy"}
 CINEMA = {"rid": "r-scene-cinema", "entity_id": "scene.living_room_cinema", "name": "Cinema"}
@@ -55,19 +48,6 @@ def _page(client: TestClient) -> tuple[dict, dict, dict]:
     saved = client.put(f"/api/v1/pages/{page['id']}/home", json={"elements": ELEMENTS}, headers=CSRF)
     assert saved.status_code == 200, saved.text
     return board, hass, page
-
-
-def _scene(client: TestClient, page: dict, element: str, body: object) -> httpx.Response:
-    return client.post(f"/api/v1/pages/{page['id']}/home/scenes/{element}", json=body, headers=CSRF)
-
-
-def _switch(client: TestClient, page: dict, element: str, body: object) -> httpx.Response:
-    return client.post(f"/api/v1/pages/{page['id']}/home/switches/{element}", json=body, headers=CSRF)
-
-
-def _logged() -> list[tuple[str, str, bool]]:
-    with db_session() as db:
-        return [(row.action, row.params["entity_id"], row.ok) for row in db.scalars(select(ActionLog).order_by(ActionLog.id))]
 
 
 # ---------------------------------------------------------------------------
@@ -98,20 +78,8 @@ def test_switches_and_helpers_come_with_what_their_device_draws() -> None:
     assert kilowatts == 1500.0
 
 
-@pytest.mark.parametrize(("entity_id", "asked", "expected"), [
-    ("scene.a", {}, ("scene", "turn_on")),
-    ("script.a", {}, ("script", "turn_on")),
-    ("script.a", {"stop": True}, ("script", "turn_off")),
-    ("switch.a", {"on": True}, ("switch", "turn_on")),
-    ("switch.a", {"on": False}, ("switch", "turn_off")),
-    ("input_boolean.a", {"on": False}, ("input_boolean", "turn_off")),
-])
-def test_each_is_sent_its_own_service(entity_id: str, asked: dict, expected: tuple) -> None:
-    assert hass_switches.service_for({"entity_id": entity_id}, **asked) == (*expected, {})
-
-
 # ---------------------------------------------------------------------------
-# What a page keeps
+# What a page keeps and reads
 # ---------------------------------------------------------------------------
 
 
@@ -143,75 +111,42 @@ def test_a_page_reads_its_scenes_and_switches_by_the_ids_they_were_placed_with(c
 
 
 # ---------------------------------------------------------------------------
-# Setting them off
+# The removed mutation routes and permissions
 # ---------------------------------------------------------------------------
 
 
-def test_a_scene_is_set_off_and_a_running_script_stopped(client: TestClient) -> None:
+@respx.mock
+@pytest.mark.parametrize(("route", "element", "body"), [
+    ("scenes", "cozy", {}),
+    ("scenes", "coffee", {}),
+    ("switches", "coffee", {"on": False}),
+    ("switches", "cozy", {"on": True}),
+])
+def test_the_scene_and_switch_mutation_routes_are_gone_and_never_reach_home_assistant(
+    client: TestClient, monkeypatch, route: str, element: str, body: dict,
+) -> None:
+    every = respx.route().mock(return_value=httpx.Response(200, json=[]))
+    entities, devices, areas, states = hass_registry.demo_registry()
+
+    async def ask(config, commands):
+        return [entities, devices, areas, {"unit_system": {"temperature": "°C"}}] + ([list(states.values())] if len(commands) > 4 else [])
+
+    monkeypatch.setattr(hass_registry, "_ask", ask)
     setup_admin(client)
-    _board_, _hass_, page = _page(client)
-    cozy = _scene(client, page, "cozy", {})
-    assert cozy.status_code == 200, cozy.text
-    assert dt.datetime.now(dt.UTC).timestamp() * 1000 - cozy.json()["actions"]["scene.living_room_cozy"]["last"] < 5000
-    stopped = _scene(client, page, "routine", {"stop": True})
-    assert stopped.json()["actions"]["script.goodnight_routine"]["running"] is False
-    assert _scene(client, page, "routine", {}).json()["actions"]["script.goodnight_routine"]["running"] is True
-    assert [entry[:2] for entry in _logged()] == [("scene.turn_on", "scene.living_room_cozy"), ("script.turn_off", "script.goodnight_routine"),
-                                                    ("script.turn_on", "script.goodnight_routine")]
+    page = _made(client, _board(client), _hass(client)["id"])
+    saved = client.put(f"/api/v1/pages/{page['id']}/home", json={"elements": ELEMENTS}, headers=CSRF)
+    assert saved.status_code == 200, saved.text
+    answer = client.post(f"/api/v1/pages/{page['id']}/home/{route}/{element}", json=body, headers=CSRF)
+    assert answer.status_code in (404, 405), answer.text
+    assert every.called is False, "a removed route must not reach Home Assistant"
 
 
-def test_a_card_of_scenes_sets_off_the_one_it_is_asked_for_and_never_all(client: TestClient) -> None:
-    setup_admin(client)
-    _board_, _hass_, page = _page(client)
-    assert _scene(client, page, "room", {}).status_code == 404, "all scenes of a room at once would end in the last of them"
-    one = _scene(client, page, "room", {"member": "scene.living_room_cinema"})
-    assert list(one.json()["actions"]) == ["scene.living_room_cinema"]
-    assert _scene(client, page, "room", {"member": "scene.goodnight"}).status_code == 404, "not on this card"
-    assert _scene(client, page, "cozy", {"member": "scene.living_room_cozy"}).status_code == 404, "a scene is no card"
-    assert _switch(client, page, "cozy", {"on": True}).status_code == 404, "a scene is no switch"
-
-
-def test_a_switch_goes_on_and_off_and_its_device_draws_accordingly(client: TestClient) -> None:
-    setup_admin(client)
-    _board_, _hass_, page = _page(client)
-    off = _switch(client, page, "coffee", {"on": False}).json()["actions"]["switch.coffee_machine"]
-    assert (off["on"], off["power"]) == (False, 0.0)
-    on = _switch(client, page, "coffee", {"on": True}).json()["actions"]["switch.coffee_machine"]
-    assert (on["on"], on["power"]) == (True, 1240.0)
-
-
-def test_a_card_switches_its_switches_or_the_one_it_names_and_says_which_could_not(client: TestClient) -> None:
-    setup_admin(client)
-    _board_, _hass_, page = _page(client)
-    all_off = _switch(client, page, "office", {"on": False}).json()
-    assert set(all_off["actions"]) == {"switch.coffee_machine", "input_boolean.guests"}
-    assert {(one["entity_id"], one["code"]) for one in all_off["refused"]} == {("switch.garden_light", "action_unavailable"), ("switch.thrown_away", "action_missing")}
-    one = _switch(client, page, "office", {"on": True, "member": "input_boolean.guests"}).json()
-    assert list(one["actions"]) == ["input_boolean.guests"] and one["actions"]["input_boolean.guests"]["on"] is True
-    alone = _switch(client, page, "office", {"on": True, "member": "switch.garden_light"})
-    assert alone.status_code == 409 and alone.json()["detail"]["code"] == "action_unavailable"
-    assert _switch(client, page, "office", {"on": True, "member": "switch.router"}).status_code == 404
-
-
-@pytest.mark.parametrize("body", [{}, {"on": "yes"}, {"on": True, "entity_id": "switch.router"}, {"on": True, "member": "lock.front_door"}, {"on": 1}])
-def test_a_switch_is_asked_on_or_off_and_never_named_a_service(client: TestClient, body: object) -> None:
-    setup_admin(client)
-    _board_, _hass_, page = _page(client)
-    assert _switch(client, page, "coffee", body).status_code == 422
-    assert _scene(client, page, "cozy", {"stop": "now"}).status_code == 422
-    assert _logged() == []
-
-
-def test_only_who_may_act_on_the_board_sets_anything_off(client: TestClient) -> None:
+def test_only_those_who_arrange_the_page_are_offered_scenes_and_switches(client: TestClient) -> None:
     setup_admin(client)
     board, _hass_, page = _page(client)
     kim = create_user(client, "kim")
     member = TestClient(client.app)
     login(member, "kim", "another-long-password")
-    for level, expected in (("view", 403), ("edit", 403), ("act", 200)):
-        client.put(f"/api/v1/boards/{board['slug']}/shares", json={"shares": [{"user_id": kim["id"], "level": level}]}, headers=CSRF)
-        assert _switch(member, page, "coffee", {"on": True}).status_code == expected, level
-        assert _scene(member, page, "cozy", {}).status_code == expected, level
     client.put(f"/api/v1/boards/{board['slug']}/shares", json={"shares": [{"user_id": kim["id"], "level": "view"}]}, headers=CSRF)
     assert member.get(f"/api/v1/pages/{page['id']}/home/switches").status_code == 403
     assert member.get(f"/api/v1/pages/{page['id']}/home/scenes").status_code == 403
@@ -228,40 +163,6 @@ def test_what_a_switchs_device_used_today_comes_from_its_energy_statistics(clien
     card = client.get(f"/api/v1/pages/{page['id']}/home/switches/office/energy", params={"member": "switch.coffee_machine"}).json()
     assert card["today"] == today["today"]
     assert client.get(f"/api/v1/pages/{page['id']}/home/switches/office/energy", params={"member": "switch.router"}).status_code == 404
-
-
-@respx.mock
-def test_a_real_house_is_sent_the_service_and_nothing_else(client: TestClient, monkeypatch) -> None:
-    entities, devices, areas, states = hass_registry.demo_registry()
-
-    async def ask(config, commands):
-        return [entities, devices, areas, {"unit_system": {"temperature": "°C"}}] + ([list(states.values())] if len(commands) > 4 else [])
-
-    monkeypatch.setattr(hass_registry, "_ask", ask)
-    setup_admin(client)
-    page = _made(client, _board(client), _hass(client)["id"])
-    client.put(f"/api/v1/pages/{page['id']}/home", json={"elements": ELEMENTS}, headers=CSRF)
-    scene = respx.post(f"{HA}/api/services/scene/turn_on").mock(return_value=httpx.Response(200, json=[]))
-    off = respx.post(f"{HA}/api/services/switch/turn_off").mock(return_value=httpx.Response(500))
-    assert _scene(client, page, "cozy", {}).status_code == 200
-    assert json.loads(scene.calls[0].request.content) == {"entity_id": "scene.living_room_cozy"}
-    failed = _switch(client, page, "coffee", {"on": False})
-    assert failed.status_code == 502 and json.loads(off.calls[0].request.content) == {"entity_id": "switch.coffee_machine"}
-    assert [entry[2] for entry in _logged()] == [True, False]
-
-
-@pytest.mark.parametrize(("domain", "service", "data"), [
-    ("scene", "turn_on", {"transition": 3}),
-    ("scene", "apply", {}),
-    ("script", "reload", {}),
-    ("switch", "toggle", {}),
-    ("input_boolean", "toggle", {}),
-])
-async def test_their_services_carry_nothing_and_no_other_reaches_home_assistant(domain: str, service: str, data: dict) -> None:
-    ctx = _Recording()
-    with pytest.raises(AdapterError) as refused:
-        await home_control.call({"url": HA}, ctx, domain, service, f"{domain}.a", data)  # type: ignore[arg-type]
-    assert refused.value.code == "service_refused" and ctx.calls == []
 
 
 def test_a_page_hears_when_a_switch_flips_and_when_its_device_draws_more(client: TestClient) -> None:

@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { Flame, Minus, Palette, Plus, Power, Snowflake, Thermometer, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { Flame, Palette, Power, Snowflake, Thermometer, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { get } from '../../api/client'
-import { byHand, CLIMATE_STYLES, STEP_PX, stepTarget, targetAt, temperature, type ClimateOffer, type ClimateSensor, type ClimateStyle, type ClimateView, type HomeClimate } from '../../lib/home'
+import { CLIMATE_STYLES, temperature, type ClimateOffer, type ClimateSensor, type ClimateStyle, type ClimateView, type HomeClimate } from '../../lib/home'
 import { climateFace } from './ClimateFace'
 import { Marquee } from './Marquee'
 import { Rename } from './Rename'
@@ -31,14 +31,6 @@ interface Props {
   /** Its width on the surface (``controlWidth``), for the pill, the chip and the slider; null for the others. */
   width: number | null
   pageId: number
-  /** The target shown: what was just asked, or what the thermostat says. */
-  target: number | null
-  /** A target asked and not yet confirmed: "setting". */
-  setting: boolean
-  /** Plus and minus, for those who may act on the board, while the thermostat takes a target. */
-  onStep?: (steps: number) => void
-  /** A target from a swipe: shown while the finger moves, sent when it lets go. */
-  onAim?: (value: number, send: boolean) => void
   onDetails: () => void
   onRemove: () => void
   onSensor: (sensor: ClimateSensor | null) => void
@@ -48,24 +40,14 @@ interface Props {
   onLabel: (label: string) => void
 }
 
-/** How far a pointer travels before a press becomes a swipe. */
-const SWIPE_PX = 6
-
 /**
  * A thermostat, drawn in its style: what it does, the room's temperature,
- * and its target. Swiping sideways sets the target (the dial and the valve
- * head are turned, the finger's place on the circle is the target); plus,
- * minus and the arrow keys move it a step. A tap opens its details rather
- * than switching anything: a heating turned off by a brushed finger is not
- * noticed until it is cold.
+ * and its target, all read-only. A tap opens its details.
  */
-export function ClimateControl({ element, info, missing, arranging, wide, width, pageId, target, setting, onStep, onAim, onDetails, onRemove, onSensor, onStyle, haName, onLabel }: Props) {
+export function ClimateControl({ element, info, missing, arranging, wide, width, pageId, onDetails, onRemove, onSensor, onStyle, haName, onLabel }: Props) {
   const { t } = useTranslation()
   const [choosing, setChoosing] = useState<'sensor' | 'style' | null>(null)
   const tools = useRef<HTMLDivElement>(null)
-  const press = useRef<{ pointer: number; x: number; y: number; from: number; centre: [number, number]; swiping: boolean; last: number } | null>(null)
-  /** Set when a press ended as a swipe, so the click that follows it opens nothing. */
-  const swallow = useRef(false)
   useEffect(() => {
     if (!choosing) return
     const away = (event: PointerEvent) => {
@@ -86,98 +68,31 @@ export function ClimateControl({ element, info, missing, arranging, wide, width,
   const quiet = missing || Boolean(info?.unavailable)
   const { colour, icon } = climateLook(info)
   const reading = info ? temperature(info.reading) : ''
+  const target = info?.target ?? null
   const aim = !info ? '' : info.unavailable ? t('homePage.offline') : !info.on ? t('homePage.off') : info.settable ? temperature(target) : info.target_low !== null && info.target_high !== null ? `${temperature(info.target_low)}–${temperature(info.target_high)}` : '–'
   const state = missing ? t('homePage.gone') : aim
   const fallback = info?.sensor && info.sensor.state !== 'ok' ? t('homePage.sensorFallback', { name: info.sensor.name }) : ''
   const lit: CSSProperties | undefined = colour
     ? { borderColor: `color-mix(in srgb, ${colour} 50%, transparent)`, background: `color-mix(in srgb, ${colour} 12%, var(--nd-surface))`, boxShadow: `0 0 22px -8px ${colour}` }
     : undefined
-  const label = [name, reading && t('homePage.reading', { value: reading }), state && t('homePage.targetIs', { value: state }), setting ? t('homePage.setting') : ''].filter(Boolean).join(', ')
-  const steppable = Boolean(onStep) && !quiet && Boolean(info?.on) && Boolean(info?.settable) && !arranging
+  const label = [name, reading && t('homePage.reading', { value: reading }), state && t('homePage.targetIs', { value: state })].filter(Boolean).join(', ')
   const pill = element.style === 'pill' || !CLIMATE_STYLES.includes(element.style)
   const face = pill ? null : climateFace({
-    style: element.style, info, name, target, aim: state, quiet, icon, fallback: Boolean(fallback), setting,
+    style: element.style, info, name, target, aim: state, quiet, icon, fallback: Boolean(fallback),
     colour: colour ?? (info?.on && !quiet ? 'var(--nd-accent)' : 'var(--nd-text-faint)'), working: Boolean(colour),
   })
   const round = face?.round ?? false
   const sized: CSSProperties = !wide && width ? { width, maxWidth: 'none' } : {}
 
-  // -- swiping ---------------------------------------------------------------
-
-  const down = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (!steppable || !info || event.button !== 0) return
-    swallow.current = false
-    const rect = event.currentTarget.getBoundingClientRect()
-    const from = target ?? info.target ?? info.reading ?? (info.min + info.max) / 2
-    press.current = { pointer: event.pointerId, x: event.clientX, y: event.clientY, from, centre: [rect.left + rect.width / 2, rect.top + Math.min(rect.width, rect.height) / 2], swiping: false, last: from }
-  }
-  const move = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const held = press.current
-    if (!held || held.pointer !== event.pointerId || !info) return
-    const dx = event.clientX - held.x
-    const dy = event.clientY - held.y
-    if (!held.swiping) {
-      if (round ? Math.hypot(dx, dy) < SWIPE_PX : Math.abs(dx) < SWIPE_PX || Math.abs(dx) < Math.abs(dy)) return
-      held.swiping = true
-      swallow.current = true
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId)
-      } catch {
-        // A pointer that is already gone has nothing to capture.
-      }
-    }
-    let value: number
-    if (round) {
-      // Turned like a dial: the angle on its three quarters of a circle, from bottom left round to bottom right.
-      const angle = (Math.atan2(event.clientY - held.centre[1], event.clientX - held.centre[0]) * 180) / Math.PI
-      const turned = (((angle - 135) % 360) + 360) % 360
-      value = targetAt(byHand(info), turned > 270 ? (turned > 315 ? 0 : 1) : turned / 270)
-    } else {
-      value = stepTarget(byHand(info), held.from, Math.round(dx / STEP_PX))
-    }
-    if (value === held.last) return
-    held.last = value
-    onAim?.(value, false)
-  }
-  const up = () => {
-    const held = press.current
-    press.current = null
-    if (held?.swiping) onAim?.(held.last, true)
-  }
-  const key = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (!steppable) return
-    const steps = event.key === 'ArrowRight' || event.key === 'ArrowUp' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowDown' ? -1 : 0
-    if (!steps) return
-    event.preventDefault()
-    onStep?.(steps)
-  }
   const mainProps = {
     type: 'button' as const,
     disabled: !info || arranging,
     'aria-label': label,
     'aria-haspopup': 'dialog' as const,
     'data-main': '',
-    onPointerDown: down,
-    onPointerMove: move,
-    onPointerUp: up,
-    onPointerCancel: up,
-    onKeyDown: key,
-    onClick: () => {
-      if (swallow.current) {
-        swallow.current = false
-        return
-      }
-      onDetails()
-    },
+    onClick: onDetails,
   }
-  const title = [name, info?.area, fallback, missing ? t('homePage.missing') : info?.unavailable ? t('homePage.unavailable') : steppable ? t('homePage.swipeHint') : ''].filter(Boolean).join(' · ')
-  const stepButton = (steps: number, extra = '') => (
-    <button type="button" className={`btn btn-icon btn-flat h-7 w-7 rounded-full ${extra}`} onClick={() => onStep?.(steps)}
-      aria-label={t(steps > 0 ? 'homePage.warmer' : 'homePage.colder', { name })} title={t(steps > 0 ? 'homePage.warmer' : 'homePage.colder', { name })}
-      disabled={target !== null && info !== null && (steps > 0 ? target >= info.max : target <= info.min)}>
-      {steps > 0 ? <Plus size={14} /> : <Minus size={14} />}
-    </button>
-  )
+  const title = [name, info?.area, fallback, missing ? t('homePage.missing') : info?.unavailable ? t('homePage.unavailable') : ''].filter(Boolean).join(' · ')
 
   return (
     // ⚠️ The tools stand beside the drawing, not in it: a pill clips what reaches past its edge.
@@ -190,7 +105,7 @@ export function ClimateControl({ element, info, missing, arranging, wide, width,
           data-style="pill"
           title={title}
         >
-          <button {...mainProps} className={`flex items-center gap-2.5 min-w-0 flex-1 h-full text-left cursor-pointer disabled:cursor-default ${steppable ? 'touch-pan-y select-none' : ''}`}>
+          <button {...mainProps} className="flex items-center gap-2.5 min-w-0 flex-1 h-full text-left cursor-pointer disabled:cursor-default">
             <span className="relative grid place-items-center w-7 h-7 rounded-full flex-none transition-colors duration-200"
               style={colour ? { background: colour, color: '#1b1206' } : { background: 'color-mix(in srgb, var(--nd-text) 9%, transparent)' }}>
               {icon}
@@ -204,18 +119,16 @@ export function ClimateControl({ element, info, missing, arranging, wide, width,
             )}
           </button>
           <span className="flex items-center gap-0.5 flex-none ml-auto">
-            {steppable && stepButton(-1)}
-            <span className={`num text-[13px] font-semibold whitespace-nowrap min-w-[3.25rem] text-center ${setting ? 'animate-pulse' : ''} ${info?.on && !quiet ? '' : 'text-muted font-medium'}`}
-              data-target aria-live="polite" title={setting ? t('homePage.setting') : undefined}>
+            <span className={`num text-[13px] font-semibold whitespace-nowrap min-w-[3.25rem] text-center ${info?.on && !quiet ? '' : 'text-muted font-medium'}`}
+              data-target aria-live="polite">
               {state}
             </span>
-            {steppable && stepButton(1)}
           </span>
         </div>
       ) : (
         <button
           {...mainProps}
-          className={`lamp-control ${face!.className} ${steppable ? 'cursor-pointer select-none' : ''} ${round ? 'touch-none' : 'touch-pan-y'} ${setting ? 'is-setting' : ''}`}
+          className={`lamp-control ${face!.className} cursor-pointer ${round ? 'touch-none' : 'touch-pan-y'}`}
           style={{ ...face!.style, ...sized }}
           data-climate={element.entity_id}
           data-style={element.style}
@@ -223,13 +136,6 @@ export function ClimateControl({ element, info, missing, arranging, wide, width,
         >
           {face!.children}
         </button>
-      )}
-      {!pill && element.style === 'tile' && steppable && (
-        // The tile's plus and minus, beside its drawing: a button holds no buttons.
-        <>
-          {stepButton(-1, 'absolute left-1 bottom-1 h-6 w-6')}
-          {stepButton(1, 'absolute right-1 bottom-1 h-6 w-6')}
-        </>
       )}
       {arranging && width !== null && !wide && <span className="home-grip" data-resize aria-hidden title={t('homePage.dragWidth')} />}
       {arranging && (

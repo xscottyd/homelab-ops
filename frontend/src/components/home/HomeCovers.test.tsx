@@ -1,9 +1,9 @@
 /**
  * Shutters and blinds on a home page in the browser: what each style says
- * (where, moving, offline, gone), the arrows and the stop, dragging and the
- * arrow keys for a position, the slats of a blind, the details, a group and
- * positions of a card's own, and the picker. jsdom measures nothing: the
- * drawings are stood in for at 300 by 100 pixels.
+ * read-only (where, moving, offline, gone), the slats of a blind, the
+ * details, a group and positions of a card's own, the picker and arranging,
+ * and no mutation POST from any ordinary gesture. jsdom measures nothing:
+ * the drawings are stood in for at 300 by 100 pixels.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -63,11 +63,9 @@ function memoryStorage(): Storage {
 beforeEach(() => vi.stubGlobal('localStorage', memoryStorage()))
 afterEach(() => cleanup())
 
-/** Answers a cover being moved the way the demo house does, unless a test answers itself. */
-type Mover = (element: string, body: Record<string, unknown>) => Response
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
 
-function show(answer: HomeAnswer, { editing = false, canEdit = true, canAct = true, mover = undefined as Mover | undefined } = {}) {
+function show(answer: HomeAnswer, { editing = false, canEdit = true, canAct = true } = {}) {
   const sent: Sent[] = []
   let current = answer
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -75,17 +73,6 @@ function show(answer: HomeAnswer, { editing = false, canEdit = true, canAct = tr
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : null
     sent.push({ url, method, body })
-    if (method === 'POST' && url.includes('/home/covers/')) {
-      const element = url.split('/home/covers/')[1]
-      if (mover) return mover(element, body)
-      const placed = current.layout.elements.find((one) => one.id === element)!
-      const targets = placed.type === 'cover' ? [placed.entity_id] : body.member ? [body.member as string] : placed.type === 'covers' ? placed.sensors.map((one) => one.entity_id) : []
-      const scene = typeof body.scene === 'number' && placed.type === 'covers' ? placed.scenes?.[body.scene]?.position : undefined
-      const position = typeof body.position === 'number' ? body.position : body.action === 'open' ? 100 : body.action === 'close' ? 0 : scene
-      const covers = Object.fromEntries(targets.map((entity) => [entity, { ...(current.covers?.[entity] as object), ...(position !== undefined ? { position, moving: null } : {}),
-        ...(typeof body.tilt === 'number' ? { tilt: body.tilt } : {}), missing: false }]))
-      return json({ ok: true, covers, refused: [] })
-    }
     if (method === 'PUT') {
       current = { ...current, layout: { ...current.layout, elements: body.elements }, version: current.version + 1 }
       return json({ layout: current.layout, version: current.version })
@@ -107,7 +94,7 @@ const spot = (id: string) =>
     if (!found || !found.querySelector('[data-state], [data-covers]') && !found.querySelector('[data-scene], [data-member]')) throw new Error(`${id} is not drawn yet`)
     return found
   })
-const posts = (sent: Sent[]) => sent.filter((one) => one.method === 'POST').map((one) => [one.url.split('/home/covers/')[1], one.body])
+const posts = (sent: Sent[]) => sent.filter((one) => one.method === 'POST')
 const puts = (sent: Sent[]) => sent.filter((one) => one.method === 'PUT')
 const lastElements = (sent: Sent[]) => puts(sent).at(-1)!.body!.elements as Record<string, unknown>[]
 const wait = (ms: number) => act(async () => new Promise((resolve) => window.setTimeout(resolve, ms)))
@@ -116,7 +103,7 @@ const wait = (ms: number) => act(async () => new Promise((resolve) => window.set
 // One cover
 // ---------------------------------------------------------------------------
 
-it('says where a cover stands, that it moves, that it is offline or gone', async () => {
+it('says where a cover stands, that it moves, that it is offline or gone, with no controls', async () => {
   show(page([
     at('t', 16, { type: 'cover', ...ref(TERRACE), style: 'pill' }), at('k', 64, { type: 'cover', ...ref(KITCHEN), style: 'pill' }),
     at('b', 112, { type: 'cover', ...ref(BEDROOM), style: 'pill' }), at('o', 160, { type: 'cover', ...ref(OFFICE), style: 'tile' }),
@@ -129,76 +116,74 @@ it('says where a cover stands, that it moves, that it is offline or gone', async
   expect(await text('o')).toBe('Open')
   expect(await text('g')).toBe('offline')
   expect(await text('x')).toBe('gone')
-  // While it moves the arrows give way to the stop.
   const bedroom = await spot('b')
-  expect(within(bedroom).getByRole('button', { name: 'Stop Bedroom' })).toBeInTheDocument()
-  expect(within(bedroom).queryByRole('button', { name: 'Open Bedroom' })).not.toBeInTheDocument()
-  expect(within(await spot('t')).getByRole('button', { name: 'Close Terrace' })).toBeDisabled()
+  expect(within(bedroom).queryByRole('button', { name: /Stop Bedroom|Open Bedroom|Close Bedroom/ })).not.toBeInTheDocument()
+  expect(within(await spot('t')).queryByRole('button', { name: /Open Terrace|Close Terrace|Stop Terrace/ })).not.toBeInTheDocument()
+  expect(await spot('t')).not.toHaveAttribute('role')
+  expect((await spot('t')).querySelector('[data-main]')).toHaveAttribute('role', 'button')
 })
 
-it('opens a cover all the way with its arrow, shows it at once, and stops one on its way', async () => {
-  const sent = show(page([at('k', 16, { type: 'cover', ...ref(KITCHEN), style: 'pill' }), at('b', 64, { type: 'cover', ...ref(BEDROOM), style: 'tile' })]))
+it('opens read-only details on a tap and sends no mutation on arrows, drags or keys', async () => {
+  const sent = show(page([at('k', 16, { type: 'cover', ...ref(KITCHEN), style: 'pill' }), at('w', 64, { type: 'cover', ...ref(TERRACE), style: 'window' }), at('b', 140, { type: 'cover', ...ref(BEDROOM), style: 'tile' })]))
   const kitchen = await spot('k')
-  fireEvent.click(within(kitchen).getByRole('button', { name: 'Open Kitchen' }))
-  expect(kitchen.querySelector('[data-state]')).toHaveTextContent('open')
-  fireEvent.click(within(await spot('b')).getByRole('button', { name: 'Stop Bedroom' }))
-  await waitFor(() => expect(posts(sent)).toEqual([['k', { action: 'open' }], ['b', { action: 'stop' }]]))
-})
-
-it('sets a position by dragging across a pill and up a window, and by the arrow keys', async () => {
-  const sent = show(page([at('k', 16, { type: 'cover', ...ref(KITCHEN), style: 'pill' }), at('w', 64, { type: 'cover', ...ref(TERRACE), style: 'window' })]))
-  const pill = (await spot('k')).querySelector('[data-main]') as HTMLElement
+  const pill = kitchen.querySelector('[data-main]') as HTMLElement
+  expect(within(kitchen).queryByRole('button', { name: /^(Open|Close|Stop) / })).not.toBeInTheDocument()
   fireEvent.pointerDown(pill, { pointerId: 1, button: 0, clientX: 30, clientY: 20 })
-  fireEvent.pointerMove(pill, { pointerId: 1, clientX: 60, clientY: 20 })
   fireEvent.pointerMove(pill, { pointerId: 1, clientX: 180, clientY: 20 })
-  // 180 of 300 is 60 %, shown while the finger moves and sent when it lets go.
-  expect((await spot('k')).querySelector('[data-state]')).toHaveTextContent('60 %')
-  expect(posts(sent)).toEqual([])
   fireEvent.pointerUp(pill, { pointerId: 1, clientX: 180, clientY: 20 })
+  expect(kitchen.querySelector('[data-state]')).toHaveTextContent('45 %')
+  fireEvent.keyDown(pill, { key: 'ArrowUp' })
   fireEvent.click(pill)
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  const details = await screen.findByRole('dialog')
+  expect(details).toHaveTextContent('Kitchen')
+  expect(within(details).queryByRole('slider')).not.toBeInTheDocument()
+  expect(within(details).queryByRole('button', { name: /^(Open|Close|Stop) / })).not.toBeInTheDocument()
+  fireEvent.keyDown(details, { key: 'Escape' })
   const window_ = (await spot('w')).querySelector('[data-main]') as HTMLElement
   fireEvent.pointerDown(window_, { pointerId: 2, button: 0, clientX: 50, clientY: 90 })
   fireEvent.pointerMove(window_, { pointerId: 2, clientX: 50, clientY: 60 })
   fireEvent.pointerUp(window_, { pointerId: 2, clientX: 50, clientY: 26 })
-  await waitFor(() => expect(posts(sent)).toEqual([['k', { position: 60 }], ['w', { position: 75 }]]))
-  fireEvent.keyDown(pill, { key: 'ArrowUp' })
-  fireEvent.keyDown(pill, { key: 'ArrowUp' })
-  await waitFor(() => expect(posts(sent)).toHaveLength(3), { timeout: 1500 })
-  expect(posts(sent)[2]).toEqual(['k', { position: 80 }])
+  fireEvent.keyDown(window_, { key: 'ArrowDown' })
+  await wait(700)
+  expect(posts(sent)).toEqual([])
+  expect((await spot('k')).querySelector('[data-state]')).toHaveTextContent('45 %')
+  expect((await spot('w')).querySelector('[data-state]')).toHaveTextContent('closed')
+  expect(within(await spot('b')).queryByRole('button', { name: /Stop Bedroom/ })).not.toBeInTheDocument()
 })
 
-it('opens the details at a tap, with only what the cover can do', async () => {
+it('opens the details at a tap, with only what the cover has, read-only', async () => {
   const sent = show(page([at('g', 16, { type: 'cover', ...ref(GARAGE), style: 'chip' }), at('o', 64, { type: 'cover', ...ref(OFFICE), style: 'pill' })]))
   fireEvent.click((await spot('g')).querySelector('[data-main]')!)
   let details = await screen.findByRole('dialog')
   expect(within(details).queryByRole('slider')).not.toBeInTheDocument()
-  expect(within(details).queryByRole('button', { name: /Stop/ })).not.toBeInTheDocument()
-  fireEvent.click(within(details).getByRole('button', { name: /Open/ }))
-  await waitFor(() => expect(posts(sent)).toEqual([['g', { action: 'open' }]]))
+  expect(within(details).queryByRole('button', { name: /^(Open|Close|Stop) / })).not.toBeInTheDocument()
   fireEvent.keyDown(details, { key: 'Escape' })
   fireEvent.contextMenu((await spot('o')).querySelector('[data-main]')!)
   details = await screen.findByRole('dialog')
   expect(details).toHaveTextContent('Office blind')
-  fireEvent.change(within(details).getByRole('slider', { name: 'Slats' }), { target: { value: '20' } })
-  fireEvent.change(within(details).getByRole('slider', { name: 'Position' }), { target: { value: '35' } })
-  await waitFor(() => expect(posts(sent).slice(1)).toEqual([['o', { position: 35 }]]), { timeout: 1500 })
+  expect(within(details).queryByRole('slider')).not.toBeInTheDocument()
+  expect(details.querySelector('[data-tilt]')).toHaveTextContent('45 %')
+  await wait(50)
+  expect(posts(sent)).toEqual([])
 })
 
-it('turns the slats of a blind under its pill, and says a shutter has none', async () => {
+it('shows the slats of a blind under its pill read-only, and says a shutter has none', async () => {
   const sent = show(page([at('o', 16, { type: 'cover', ...ref(OFFICE), style: 'tilt' }), at('t', 120, { type: 'cover', ...ref(TERRACE), style: 'tilt' })]))
   const office = await spot('o')
-  const slats = within(office).getByRole('slider', { name: 'Slats of Office blind' })
-  expect(slats).toHaveValue('45')
-  fireEvent.change(slats, { target: { value: '80' } })
-  await waitFor(() => expect(posts(sent)).toEqual([['o', { tilt: 80 }]]), { timeout: 1500 })
+  const slats = within(office).getByLabelText('Slats of Office blind')
+  expect(slats).toHaveTextContent('45 %')
+  expect(within(office).queryByRole('slider')).not.toBeInTheDocument()
+  fireEvent.click(slats)
+  await wait(50)
+  expect(posts(sent)).toEqual([])
+  expect((await spot('o')).querySelector('[data-tilt]')).toHaveTextContent('45 %')
   expect((await spot('t')).querySelector('[data-no-slats]')).toHaveTextContent('No slats')
 })
 
-it('gives who may only look nothing to move, and the details to read', async () => {
+it('gives who may only look the same read-only cover state and details', async () => {
   const sent = show(page([at('k', 16, { type: 'cover', ...ref(KITCHEN), style: 'pill' })]), { canAct: false, canEdit: false })
   const kitchen = await spot('k')
-  expect(within(kitchen).queryByRole('button', { name: /Open|Close/ })).not.toBeInTheDocument()
+  expect(within(kitchen).queryByRole('button', { name: /^(Open|Close|Stop) / })).not.toBeInTheDocument()
   const pill = kitchen.querySelector('[data-main]') as HTMLElement
   fireEvent.pointerDown(pill, { pointerId: 1, button: 0, clientX: 30, clientY: 20 })
   fireEvent.pointerMove(pill, { pointerId: 1, clientX: 200, clientY: 20 })
@@ -207,11 +192,11 @@ it('gives who may only look nothing to move, and the details to read', async () 
   fireEvent.click(pill)
   const details = await screen.findByRole('dialog')
   expect(within(details).queryByRole('slider')).not.toBeInTheDocument()
-  expect(within(details).queryByRole('button', { name: /Open/ })).not.toBeInTheDocument()
+  expect(within(details).queryByRole('button', { name: /^(Open|Close|Stop) / })).not.toBeInTheDocument()
   expect(posts(sent)).toEqual([])
 })
 
-it('takes a press that hardly moved for a tap, and keeps the arrow keys inside the bounds', async () => {
+it('takes a press that hardly moved for a tap, and keeps the arrow keys from changing anything', async () => {
   const sent = show(page([at('k', 16, { type: 'cover', ...ref(KITCHEN), style: 'pill' }), at('t', 64, { type: 'cover', ...ref(TERRACE), style: 'pill' })]))
   const pill = (await spot('k')).querySelector('[data-main]') as HTMLElement
   fireEvent.pointerDown(pill, { pointerId: 1, button: 0, clientX: 30, clientY: 20 })
@@ -222,47 +207,43 @@ it('takes a press that hardly moved for a tap, and keeps the arrow keys inside t
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
   const terrace = (await spot('t')).querySelector('[data-main]') as HTMLElement
   fireEvent.keyDown(terrace, { key: 'ArrowDown' })
-  await waitFor(() => expect(posts(sent)).toEqual([['t', { position: 0 }]]), { timeout: 1500 })
+  await wait(700)
+  expect(posts(sent)).toEqual([])
+  expect((await spot('t')).querySelector('[data-state]')).toHaveTextContent('closed')
 })
 
 // ---------------------------------------------------------------------------
 // Several
 // ---------------------------------------------------------------------------
 
-it('moves a group together, and one of it from its details', async () => {
+it('shows a group read-only, with member details read-only and no group controls', async () => {
   const sent = show(page([at('f', 16, { type: 'covers', style: 'group', title: 'Downstairs', sensors: [ref(TERRACE), ref(KITCHEN), ref(GUEST), GONE] })]))
   const card = await spot('f')
   expect(card).toHaveTextContent('Downstairs')
   expect(card.querySelector('[data-member="cover.thrown_away"]')).toHaveTextContent('gone')
   expect(card.querySelector('[data-member="cover.guest"]')).toHaveTextContent('offline')
-  fireEvent.click(within(card).getByRole('button', { name: 'Close all' }))
-  await waitFor(() => expect(posts(sent)).toEqual([['f', { action: 'close' }]]))
+  expect(within(card).queryByRole('button', { name: /Open all|Close all|Stop all/ })).not.toBeInTheDocument()
   fireEvent.click(card.querySelector('[data-member="cover.kitchen"]')!)
   const details = await screen.findByRole('dialog')
   expect(details).toHaveTextContent('Kitchen')
-  fireEvent.click(within(details).getByRole('button', { name: /Open/ }))
-  await waitFor(() => expect(posts(sent)[1]).toEqual(['f', { action: 'open', member: 'cover.kitchen' }]))
+  expect(within(details).queryByRole('button', { name: /^(Open|Close|Stop) / })).not.toBeInTheDocument()
+  await wait(50)
+  expect(posts(sent)).toEqual([])
 })
 
-it('sends every cover of a card to a position of its own, and lights the one they stand at', async () => {
+it('lights the position a card of positions stands at without moving anything', async () => {
   const sent = show(page([at('g', 16, { type: 'covers', style: 'scenes', title: '', sensors: [ref(TERRACE), ref(GARAGE)],
     scenes: [{ name: 'Morning', position: 100 }, { name: 'Night', position: 0 }] })]))
   const card = await spot('g')
   expect(card).toHaveTextContent('All covers')
-  expect(card.querySelector('[data-scene="1"]')).toHaveAttribute('aria-pressed', 'true')
-  expect(card.querySelector('[data-scene="0"]')).toHaveAttribute('aria-pressed', 'false')
+  expect(card.querySelector('[data-scene="1"]')).toHaveClass('is-on')
+  expect(card.querySelector('[data-scene="1"]')).toHaveAttribute('data-on')
+  expect(card.querySelector('[data-scene="0"]')).not.toHaveClass('is-on')
+  expect(within(card).queryByRole('button', { name: /Morning|Night/ })).not.toBeInTheDocument()
   fireEvent.click(card.querySelector('[data-scene="0"]')!)
-  await waitFor(() => expect(card.querySelector('[data-scene="0"]')).toHaveAttribute('aria-pressed', 'true'))
-  expect(posts(sent)).toEqual([['g', { scene: 0 }]])
-})
-
-it('says which cover of a card could not go, and what kept the house from it', async () => {
-  show(page([at('f', 16, { type: 'covers', style: 'group', title: '', sensors: [ref(TERRACE), ref(GUEST)] })]), {
-    mover: () => json({ ok: true, covers: { [TERRACE.entity_id]: { ...TERRACE, position: 100, missing: false } },
-      refused: [{ entity_id: GUEST.entity_id, code: 'cover_unavailable', message: 'Home Assistant cannot reach Guest room right now.' }] }),
-  })
-  fireEvent.click(within(await spot('f')).getByRole('button', { name: 'Open all' }))
-  expect(await screen.findByText('Home Assistant cannot reach this cover right now.')).toBeInTheDocument()
+  await wait(50)
+  expect(posts(sent)).toEqual([])
+  expect(card.querySelector('[data-scene="0"]')).not.toHaveClass('is-on')
 })
 
 // ---------------------------------------------------------------------------

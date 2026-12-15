@@ -1,13 +1,17 @@
-"""Home pages: a free surface of Home Assistant controls.
+"""Home pages: a free, read-only surface of Home Assistant telemetry.
 
 Checked here: who may make one, what a browser may store on it, that it
-travels with its board, that cards stay off it, and which lamps of the house
-it offers and finds again. The demo house of ``hass_registry`` stands in for
-a real one; it is shaped after a registry measured on 20.10.2026.
+travels with its board, that cards stay off it, which lamps of the house
+it offers and finds again, and that the dedicated mutation routes are gone.
+The demo house of ``hass_registry`` stands in for a real one; it is shaped
+after a registry measured on 20.10.2026.
 """
 
 from __future__ import annotations
 
+import httpx
+import pytest
+import respx
 from fastapi.testclient import TestClient
 
 from app.services import hass_registry, home
@@ -348,6 +352,45 @@ def test_the_browser_knows_the_same_styles_as_the_server() -> None:
         found = re.search(rf"export const {name} = \[([^\]]*)\] as const", source)
         assert found, f"{name} is no longer where this test reads it"
         assert tuple(re.findall(r"'([a-z]+)'", found.group(1))) == server, name
+
+
+MUTATION_ELEMENTS = [
+    {"id": "lamp", "type": "light", "x": 16, "y": 16, "rid": "r-ceiling", "entity_id": "light.ceiling", "name": "Ceiling light"},
+    {"id": "living", "type": "climate", "x": 16, "y": 72, "rid": "r-heat-living", "entity_id": "climate.living_room", "name": "Living room"},
+    {"id": "cozy", "type": "scene", "x": 16, "y": 128, "rid": "r-scene-cozy", "entity_id": "scene.living_room_cozy", "name": "Cozy"},
+    {"id": "coffee", "type": "switch", "x": 16, "y": 184, "rid": "r-plug-coffee", "entity_id": "switch.coffee_machine", "name": "Coffee machine"},
+    {"id": "terrace", "type": "cover", "x": 16, "y": 240, "rid": "r-cover-terrace", "entity_id": "cover.living_room_terrace", "name": "Living room terrace"},
+]
+
+
+@pytest.mark.parametrize(("path", "body"), [
+    ("lights/lamp", {"on": True}),
+    ("climates/living", {"target": 21}),
+    ("scenes/cozy", {}),
+    ("switches/coffee", {"on": True}),
+    ("covers/terrace", {"position": 40}),
+])
+@respx.mock
+def test_no_home_page_mutation_route_exists_or_reaches_home_assistant(
+    client: TestClient, monkeypatch, path: str, body: dict,
+) -> None:
+    """The Home page is read-only: its five dedicated POST routes are gone and nothing leaves for Home Assistant."""
+    entities, devices, areas, states = hass_registry.demo_registry()
+
+    async def ask(config, commands):
+        return [entities, devices, areas, {"unit_system": {"temperature": "°C"}}] + ([list(states.values())] if len(commands) > 4 else [])
+
+    monkeypatch.setattr(hass_registry, "_ask", ask)
+    every = respx.route().mock(return_value=httpx.Response(200, json=[]))
+    setup_admin(client)
+    board = _board(client)
+    hass = _hass(client)
+    page = _made(client, board, hass["id"])
+    saved = client.put(f"/api/v1/pages/{page['id']}/home", json={"elements": MUTATION_ELEMENTS}, headers=CSRF)
+    assert saved.status_code == 200, saved.text
+    refused = client.post(f"/api/v1/pages/{page['id']}/home/{path}", json=body, headers=CSRF)
+    assert refused.status_code in (404, 405), refused.text
+    assert every.called is False, "a removed route must not reach Home Assistant"
 
 
 def test_a_width_dragged_by_hand_is_kept_inside_its_bounds_and_nonsense_is_left_out() -> None:

@@ -303,13 +303,8 @@ async def climates(config: dict[str, Any], cache: dict[str, Any], *, demo: bool 
 # ---------------------------------------------------------------------------
 
 
-#: The demo outlets that measure their power: the sensor, and what it reads while the outlet is on.
-DEMO_POWER = {"switch.coffee_machine": ("sensor.coffee_machine_power", 1240), "switch.washing_machine": ("sensor.washing_machine_power", 520),
-              "switch.router": ("sensor.router_power", 9), "switch.tv": ("sensor.tv_power", 85)}
-
-
 def demo_states(cache: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    """The demo house's lamps as they stand now, kept with the connection so switching them sticks."""
+    """The demo house's lamps as they stand now, kept with the connection."""
     return cache.setdefault("hass_demo_states", demo_registry()[3])
 
 

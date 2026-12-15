@@ -13,7 +13,6 @@ from typing import Any
 
 from . import demo as fake
 from .base import (
-    Action,
     Adapter,
     AdapterError,
     Context,
@@ -24,11 +23,6 @@ from .base import (
     timeline,
 )
 
-TOGGLE_DOMAINS = {"light", "switch", "input_boolean", "fan", "automation", "humidifier", "siren"}
-RUN_DOMAINS = {"scene": ("turn_on", "Activate"), "script": ("turn_on", "Run"), "button": ("press", "Press"), "input_button": ("press", "Press")}
-COVER = {"cover": (("open_cover", "Open"), ("close_cover", "Close"))}
-LOCK = {"lock": (("lock", "Lock"), ("unlock", "Unlock"))}
-
 
 def entity_status(domain: str, state: str) -> str:
     if state in ("unavailable", "unknown"):
@@ -38,21 +32,6 @@ def entity_status(domain: str, state: str) -> str:
     if domain in ("alarm_control_panel",) and state in ("triggered",):
         return "bad"
     return "ok"
-
-
-def actions_for(entity_id: str, state: str) -> list[Action]:
-    domain = entity_id.split(".", 1)[0]
-    if domain in TOGGLE_DOMAINS:
-        service, label, icon = ("turn_off", "Turn off", "power") if state == "on" else ("turn_on", "Turn on", "power")
-        return [Action(id=f"{domain}.{service}", label=label, icon=icon, params={"entity_id": entity_id})]
-    if domain in RUN_DOMAINS:
-        service, label = RUN_DOMAINS[domain]
-        return [Action(id=f"{domain}.{service}", label=label, icon="play", params={"entity_id": entity_id})]
-    if domain in COVER:
-        return [Action(id=f"cover.{s}", label=lab, icon="chevrons-up-down", params={"entity_id": entity_id}) for s, lab in COVER[domain]]
-    if domain in LOCK:
-        return [Action(id=f"lock.{s}", label=lab, icon="lock", confirm=s == "unlock", params={"entity_id": entity_id}) for s, lab in LOCK[domain]]
-    return []
 
 
 #: What the summary card can make of several entities (#82).
@@ -281,7 +260,6 @@ class HomeAssistantAdapter(Adapter):
                 "subtitle": entity_id,
                 "value": f"{state} {unit}".strip(),
                 "status": entity_status(entity_id.split(".", 1)[0], state),
-                "actions": [a.model_dump() for a in actions_for(entity_id, state)],
             })
         return WidgetData(items=items)
 
@@ -309,7 +287,6 @@ class HomeAssistantAdapter(Adapter):
             primary=primary,
             secondary=[{"label": "Updated", "value": str(entity.get("last_changed", ""))[11:16]}],
             metrics=metrics,
-            actions=actions_for(entity_id, state),
             meta={"entity_id": entity_id},
         )
 
@@ -417,16 +394,7 @@ class HomeAssistantAdapter(Adapter):
                           meta=timeline(*drawn, unit=unit, shape=str(options.get("shape") or "line")))
 
     async def action(self, widget_kind: str, action_id: str, params: dict[str, Any], config: dict[str, Any], options: dict[str, Any], ctx: Context) -> str:
-        if "." not in action_id:
-            raise AdapterError("Unknown action.", code="no_such_action")
-        domain, service = action_id.split(".", 1)
-        entity_id = str(params.get("entity_id") or "")
-        if not entity_id:
-            raise AdapterError("No entity was named.", code="missing_param")
-        response = await ctx.request("POST", f"{base_url(config)}/api/services/{domain}/{service}", json_body={"entity_id": entity_id}, headers=self._headers(config), verify=not config.get("insecure"))
-        if response.status_code >= 400:
-            raise AdapterError(f"Home Assistant answered with HTTP {response.status_code}.", code="http_error")
-        return f"{domain}.{service} called for {entity_id}."
+        raise AdapterError("Home Assistant is read-only; widget actions are disabled.", code="read_only")
 
     async def impact(self, widget_kind: str, action_id: str, params: dict[str, Any], config: dict[str, Any], ctx: Context) -> list[dict[str, Any]]:
         """What a scene, a group, a script or an automation would set off, read from its own state."""
@@ -461,10 +429,9 @@ class HomeAssistantAdapter(Adapter):
         if widget_kind == "entity":
             temperature = fake.walk("ha-temp", tick, 20.5, 23.1, period=900)
             return WidgetData(primary={"label": options.get("label") or "Living room", "value": temperature, "unit": "°C"},
-                              secondary=[{"label": "Updated", "value": "just now"}], metrics={"value": temperature},
-                              actions=[Action(id="scene.turn_on", label="Evening scene", icon="lamp", params={"entity_id": "scene.evening"})])
+                              secondary=[{"label": "Updated", "value": "just now"}], metrics={"value": temperature})
         entities = [("light.kitchen", "Kitchen", "on" if fake.flicker("k", tick, 0.5) else "off", ""), ("switch.garden_pump", "Garden pump", "off", ""), ("sensor.energy_today", "Energy today", f"{fake.walk('e', tick, 4, 19, period=2000):.1f}", "kWh"), ("binary_sensor.front_door", "Front door", "off", ""), ("cover.garage", "Garage", "closed", "")]
-        items = [{"id": i, "title": n, "subtitle": i, "value": f"{s} {u}".strip(), "status": entity_status(i.split('.')[0], s), "actions": [a.model_dump() for a in actions_for(i, s)]} for i, n, s, u in entities]
+        items = [{"id": i, "title": n, "subtitle": i, "value": f"{s} {u}".strip(), "status": entity_status(i.split('.')[0], s)} for i, n, s, u in entities]
         return WidgetData(items=items)
 
 

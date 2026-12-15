@@ -2,14 +2,14 @@
  * The home page in the browser: headings stand where they were put, an
  * editor adds, renames, moves and removes them, each change is saved with
  * the version it started from, someone who may only look changes nothing,
- * a connection that went is said, and a lamp switches at a tap, dims when
- * dragged and opens its details when held.
+ * a connection that went is said, and lamps show their state read-only:
+ * ordinary clicks, drags and keys issue no Home Assistant mutation.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterAll, afterEach, beforeAll, vi } from 'vitest'
 
-import { LAMP_STYLES, SETTLE_MS, type HomeAnswer, type LampInfo, type LightOffer } from '../../lib/home'
+import { LAMP_STYLES, type HomeAnswer, type LampInfo, type LightOffer } from '../../lib/home'
 import { HomePage } from './HomePage'
 
 const ANSWER: HomeAnswer = {
@@ -43,35 +43,23 @@ const OFFER: LightOffer = {
   ],
 }
 
-/** What a switch is answered with; by default the lamp as asked, confirmed. */
-type Switcher = (element: string, body: { on: boolean }) => Promise<Response> | Response
-
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } })
 
-function serve(answer: HomeAnswer, sent: Sent[], offer: LightOffer = OFFER, switcher?: Switcher) {
+function serve(answer: HomeAnswer, sent: Sent[], offer: LightOffer = OFFER) {
   return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : null
     sent.push({ url, method, body })
-    if (method === 'POST' && url.includes('/home/lights/')) {
-      const element = url.split('/home/lights/')[1]
-      if (switcher) return switcher(element, body)
-      // As the server answers: the lamp as it stands after the wish.
-      const before = answer.lights?.[element]
-      const on = body.on ?? true
-      const pct = on ? body.brightness_pct ?? (before && !before.missing ? before.pct : null) : null
-      return json({ ok: true, confirmed: true, light: { ...(before && !before.missing ? before : {}), on, pct, missing: false } })
-    }
     if (method === 'PUT') return json({ layout: { ...answer.layout, elements: body.elements }, version: answer.version + 1 })
     if (url.includes('/home/lights')) return json(offer)
     return json(answer)
   })
 }
 
-function show(answer: HomeAnswer, { canEdit = true, canAct = false, editing = false, offer = OFFER, switcher = undefined as Switcher | undefined } = {}) {
+function show(answer: HomeAnswer, { canEdit = true, canAct = false, editing = false, offer = OFFER } = {}) {
   const sent: Sent[] = []
-  vi.stubGlobal('fetch', serve(answer, sent, offer, switcher))
+  vi.stubGlobal('fetch', serve(answer, sent, offer))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
@@ -318,85 +306,7 @@ it('moves a lamp but does not try to rename it', async () => {
   expect(floor).not.toHaveProperty('text')
 })
 
-// -- switching ---------------------------------------------------------------
-
-const posts = (sent: Sent[]) => sent.filter((one) => one.method === 'POST')
-// The pill, not the title of its details, which says the same name.
-const pill = (name: string) => [...document.querySelectorAll<HTMLElement>('[data-lamp]')].find((element) => element.textContent?.includes(name)) as HTMLElement
-
-/** A promise to answer a switch with, later. */
-function later() {
-  let answer: (response: Response) => void = () => undefined
-  const promise = new Promise<Response>((resolve) => { answer = resolve })
-  return { promise, answer }
-}
-
-it('switches a lamp at a tap, shows it at once, then as the server says', async () => {
-  const reply = later()
-  const sent = show(WITH_LAMPS, { canAct: true, switcher: () => reply.promise })
-  fireEvent.click(await screen.findByRole('button', { name: /Floor lamp/ }))
-  expect(pill('Floor lamp')).toHaveTextContent('off')
-  expect(pill('Floor lamp')).toHaveAttribute('aria-pressed', 'false')
-  await waitFor(() => expect(posts(sent)).toHaveLength(1))
-  expect(posts(sent)[0]).toMatchObject({ url: '/api/v1/pages/9/home/lights/floor', body: { on: false } })
-  await act(async () => reply.answer(json({ ok: true, confirmed: true, light: { ...OFFER.lights[1], on: false, pct: null, rgb: null, missing: false } })))
-  expect(pill('Floor lamp')).toHaveTextContent('off')
-})
-
-it('keeps a lamp as asked when Home Assistant names nothing that changed', async () => {
-  // A lamp already on is not in Home Assistant's list of what changed; the server says so with ``confirmed``.
-  const sent = show(WITH_LAMPS, { canAct: true, switcher: () => json({ ok: true, confirmed: false, light: { ...OFFER.lights[2], on: false, missing: false } }) })
-  fireEvent.click(await screen.findByRole('button', { name: /Garden path/ }))
-  await waitFor(() => expect(posts(sent)).toHaveLength(1))
-  expect(posts(sent)[0].body).toEqual({ on: true })
-  await waitFor(() => expect(pill('Garden path')).toHaveTextContent('on'))
-  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 20)))
-  expect(pill('Garden path')).toHaveAttribute('aria-pressed', 'true')
-})
-
-it('takes a refused switch back and says why', async () => {
-  show(WITH_LAMPS, { canAct: true, switcher: () => json({ detail: { code: 'lamp_unavailable', message: 'Home Assistant cannot reach Floor lamp right now.' } }, 409) })
-  fireEvent.click(await screen.findByRole('button', { name: /Floor lamp/ }))
-  expect(await screen.findByText('Home Assistant cannot reach Floor lamp right now.')).toBeInTheDocument()
-  expect(pill('Floor lamp')).toHaveTextContent('62 %')
-  expect(pill('Floor lamp')).toHaveAttribute('aria-pressed', 'true')
-})
-
-it('sends two quick taps one after the other, and the lamp ends as the last one asked', async () => {
-  const replies = [later(), later()]
-  let asked = 0
-  const sent = show(WITH_LAMPS, { canAct: true, switcher: () => replies[asked++].promise })
-  const floor = await screen.findByRole('button', { name: /Floor lamp/ })
-  fireEvent.click(floor)
-  fireEvent.click(floor)
-  expect(pill('Floor lamp')).toHaveTextContent('62 %')
-  await waitFor(() => expect(posts(sent)).toHaveLength(1))
-  await act(async () => replies[0].answer(json({ ok: true, confirmed: true, light: { ...OFFER.lights[1], on: false, pct: null, missing: false } })))
-  await waitFor(() => expect(posts(sent)).toHaveLength(2))
-  expect(posts(sent).map((one) => one.body)).toEqual([{ on: false }, { on: true }])
-  expect(pill('Floor lamp')).toHaveAttribute('aria-pressed', 'true')
-  await act(async () => replies[1].answer(json({ ok: true, confirmed: true, light: { ...OFFER.lights[1], missing: false } })))
-  expect(pill('Floor lamp')).toHaveTextContent('62 %')
-})
-
-it('offers no switch to who may not act, while arranging, or on a lamp that went', async () => {
-  show(WITH_LAMPS, { canAct: false })
-  await screen.findByText('Floor lamp')
-  expect(screen.queryByRole('button', { name: /Floor lamp/ })).not.toBeInTheDocument()
-  cleanup()
-  show(WITH_LAMPS, { canAct: true, editing: true })
-  await screen.findByText('Floor lamp')
-  // No lamp is a switch while the page is arranged (the guides' toggle in the bar is pressed, and no lamp).
-  expect(document.querySelectorAll('button[data-lamp]')).toHaveLength(0)
-  cleanup()
-  show({ ...WITH_LAMPS, lights: { ...WITH_LAMPS.lights, path: { ...OFFER.lights[2], unavailable: true, missing: false } } }, { canAct: true })
-  await screen.findByRole('button', { name: /Floor lamp/ })
-  expect(screen.queryByRole('button', { name: /Old desk/ })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: /Garden path/ })).not.toBeInTheDocument()
-  expect(pill('Garden path')).toHaveTextContent('offline')
-})
-
-// -- dimming and the details ---------------------------------------------------
+// -- read-only lamps and no mutation -----------------------------------------
 
 /** A floor lamp that has whites and colours, and a garden path that only switches. */
 const RICH: HomeAnswer = {
@@ -407,115 +317,65 @@ const RICH: HomeAnswer = {
   },
 }
 
-it('dims a lamp dragged sideways, sending the newest brightness and switching nothing', async () => {
-  const replies = [later(), later()]
-  let asked = 0
-  const sent = show(RICH, { canAct: true, switcher: () => replies[asked++].promise })
-  const floor = await screen.findByRole('button', { name: /Floor lamp/ })
-  fireEvent.pointerDown(floor, { pointerId: 1, button: 0, clientX: 100, clientY: 20 })
-  fireEvent.pointerMove(floor, { pointerId: 1, clientX: 110, clientY: 21 })
-  fireEvent.pointerMove(floor, { pointerId: 1, clientX: 140, clientY: 22 })
-  fireEvent.pointerMove(floor, { pointerId: 1, clientX: 140.4, clientY: 23 })
-  // jsdom measures nothing, so the drag runs over the least travel there is, 160 px: 40 px are 25 points.
-  expect(pill('Floor lamp')).toHaveTextContent('87 %')
-  fireEvent.pointerUp(floor, { pointerId: 1, clientX: 140, clientY: 22 })
-  fireEvent.click(floor)
-  await waitFor(() => expect(posts(sent)).toHaveLength(1))
-  await act(async () => replies[0].answer(json({ ok: true, confirmed: true, light: { ...RICH.lights!.floor, pct: 68 } })))
-  await waitFor(() => expect(posts(sent)).toHaveLength(2), { timeout: 1000 })
-  expect(posts(sent).map((one) => one.body)).toEqual([{ brightness_pct: 68 }, { brightness_pct: 87 }])
-  await act(async () => replies[1].answer(json({ ok: true, confirmed: true, light: { ...RICH.lights!.floor, pct: 87 } })))
-  expect(pill('Floor lamp')).toHaveTextContent('87 %')
-})
+const posts = (sent: Sent[]) => sent.filter((one) => one.method === 'POST')
+// The pill, not the title of its details, which says the same name.
+const pill = (name: string) => [...document.querySelectorAll<HTMLElement>('[data-lamp]')].find((element) => element.textContent?.includes(name)) as HTMLElement
 
-it('dims a lamp by the arrow keys', async () => {
-  const sent = show(RICH, { canAct: true })
-  const floor = await screen.findByRole('button', { name: /Floor lamp/ })
+it('shows a lamp read-only: no control to press and no mutation on clicks or keys', async () => {
+  const sent = show(WITH_LAMPS, { canAct: true })
+  await screen.findByText('Floor lamp')
+  expect(screen.queryByRole('button', { name: /Floor lamp/ })).not.toBeInTheDocument()
+  const floor = pill('Floor lamp')
+  expect(floor).toHaveTextContent('62 %')
+  fireEvent.click(floor)
+  fireEvent.contextMenu(floor)
   fireEvent.keyDown(floor, { key: 'ArrowRight' })
-  await waitFor(() => expect(posts(sent)).toHaveLength(1))
-  expect(posts(sent)[0].body).toEqual({ brightness_pct: 72 })
-})
-
-it('opens the details when a lamp is held, and the press that opened them switches nothing', async () => {
-  const sent = show(RICH, { canAct: true })
-  const floor = await screen.findByRole('button', { name: /Floor lamp/ })
   fireEvent.pointerDown(floor, { pointerId: 1, button: 0, clientX: 100, clientY: 20 })
-  const panel = await screen.findByRole('dialog', {}, { timeout: 1500 })
-  fireEvent.pointerUp(floor, { pointerId: 1, clientX: 100, clientY: 20 })
-  fireEvent.click(floor)
-  expect(panel).toHaveTextContent('Floor lamp')
-  expect(posts(sent)).toHaveLength(0)
-
-  fireEvent.change(screen.getByRole('slider', { name: /Brightness/ }), { target: { value: '40' } })
-  await waitFor(() => expect(posts(sent)).toHaveLength(1))
-  expect(posts(sent)[0].body).toEqual({ brightness_pct: 40 })
-  expect(pill('Floor lamp')).toHaveTextContent('40 %')
-
-  // Lit in a colour, so the details open on the colours.
-  expect(screen.getByRole('radio', { name: 'Colour' })).toHaveAttribute('aria-checked', 'true')
-  fireEvent.click(screen.getByRole('radio', { name: 'White' }))
-  expect(screen.queryByRole('slider', { name: /Hue/ })).not.toBeInTheDocument()
-  const white = screen.getByRole('slider', { name: /White/ })
-  // The lamp's own whites, on whole fifties.
-  expect(white).toHaveAttribute('min', '2250')
-  expect(white).toHaveAttribute('max', '6500')
-  fireEvent.click(screen.getByRole('radio', { name: 'Colour' }))
-  expect(screen.queryByRole('slider', { name: /White/ })).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Colour at 235°' }))
-  await waitFor(() => expect(posts(sent).map((one) => one.body)).toContainEqual({ hs: [235, 85] }), { timeout: 1500 })
-  fireEvent.click(screen.getByRole('button', { name: 'Turn off' }))
-  await waitFor(() => expect(posts(sent).at(-1)?.body).toEqual({ on: false }), { timeout: 1500 })
+  fireEvent.pointerMove(floor, { pointerId: 1, clientX: 150, clientY: 20 })
+  fireEvent.pointerUp(floor, { pointerId: 1, clientX: 150, clientY: 20 })
+  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 50)))
+  expect(posts(sent)).toEqual([])
+  expect(pill('Floor lamp')).toHaveTextContent('62 %')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
-it('opens the details by a right click, showing only what the lamp can do', async () => {
+it('offers no lamp control to anyone, while arranging, or on a lamp that went', async () => {
+  show(WITH_LAMPS, { canAct: false })
+  await screen.findByText('Floor lamp')
+  expect(screen.queryByRole('button', { name: /Floor lamp/ })).not.toBeInTheDocument()
+  cleanup()
+  show(WITH_LAMPS, { canAct: true, editing: true })
+  await screen.findByText('Floor lamp')
+  // No lamp is a switch while the page is arranged (the guides' toggle in the bar is pressed, and no lamp).
+  expect(document.querySelectorAll('button[data-lamp]')).toHaveLength(0)
+  cleanup()
+  show({ ...WITH_LAMPS, lights: { ...WITH_LAMPS.lights, path: { ...OFFER.lights[2], unavailable: true, missing: false } } }, { canAct: true })
+  await screen.findByText('Floor lamp')
+  expect(screen.queryByRole('button', { name: /Old desk/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Garden path/ })).not.toBeInTheDocument()
+  expect(pill('Garden path')).toHaveTextContent('offline')
+})
+
+it('opens no lamp details dialog and sends nothing when a lamp is pressed or held', async () => {
   show(RICH, { canAct: true })
-  fireEvent.contextMenu(await screen.findByRole('button', { name: /Garden path/ }))
-  const panel = await screen.findByRole('dialog')
-  expect(panel).toHaveTextContent('Garden path')
+  await screen.findByText('Floor lamp')
+  const floor = pill('Floor lamp')
+  fireEvent.pointerDown(floor, { pointerId: 1, button: 0, clientX: 100, clientY: 20 })
+  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 600)))
+  fireEvent.pointerUp(floor, { pointerId: 1, clientX: 100, clientY: 20 })
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(pill('Floor lamp')).toHaveTextContent('62 %')
+})
+
+it('shows the lamp state from Home Assistant without dimming or colour controls', async () => {
+  show(RICH, { canAct: true })
+  await screen.findByText('Floor lamp')
+  const floor = pill('Floor lamp')
+  // rgb(255, 167, 87) is drawn as the lamp's colour.
+  expect(floor.getAttribute('style') ?? '').toContain('rgb(255, 167, 87)')
   expect(screen.queryByRole('slider')).not.toBeInTheDocument()
   expect(screen.queryByRole('radio')).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Turn on' })).toBeInTheDocument()
-})
-
-it('does not dim a lamp that only switches', async () => {
-  const sent = show(RICH, { canAct: true })
-  const path = await screen.findByRole('button', { name: /Garden path/ })
-  fireEvent.pointerDown(path, { pointerId: 1, button: 0, clientX: 100, clientY: 20 })
-  fireEvent.pointerMove(path, { pointerId: 1, clientX: 160, clientY: 20 })
-  fireEvent.pointerUp(path, { pointerId: 1, clientX: 160, clientY: 20 })
-  fireEvent.keyDown(path, { key: 'ArrowRight' })
-  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 50)))
-  expect(posts(sent).filter((one) => 'brightness_pct' in (one.body ?? {}))).toEqual([])
-})
-
-it('takes back what Home Assistant never confirmed, a moment later', async () => {
-  // Asked on, but Home Assistant names nothing that changed and the server still knows it off.
-  show(WITH_LAMPS, { canAct: true, switcher: () => json({ ok: true, confirmed: false, light: { ...OFFER.lights[2], on: false, missing: false } }) })
-  fireEvent.click(await screen.findByRole('button', { name: /Garden path/ }))
-  await waitFor(() => expect(pill('Garden path')).toHaveTextContent('on'))
-  await waitFor(() => expect(pill('Garden path')).toHaveTextContent('off'), { timeout: SETTLE_MS + 1500 })
-}, SETTLE_MS + 5000)
-
-it('tells the lamp each brightness of a drag once, however long the finger rests', async () => {
-  const sent = show(RICH, { canAct: true })
-  const floor = await screen.findByRole('button', { name: /Floor lamp/ })
-  fireEvent.pointerDown(floor, { pointerId: 1, button: 0, clientX: 100, clientY: 20 })
-  fireEvent.pointerMove(floor, { pointerId: 1, clientX: 140, clientY: 20 })
-  await waitFor(() => expect(posts(sent)).toHaveLength(1))
-  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 400)))
-  fireEvent.pointerMove(floor, { pointerId: 1, clientX: 140.4, clientY: 21 })
-  await act(async () => new Promise((resolve) => window.setTimeout(resolve, 400)))
-  fireEvent.pointerUp(floor, { pointerId: 1, clientX: 140.4, clientY: 21 })
-  expect(posts(sent).map((one) => one.body)).toEqual([{ brightness_pct: 87 }])
-})
-
-it('sets the colour sliders from the colour a lamp names only in rgb', async () => {
-  show(RICH, { canAct: true })
-  fireEvent.contextMenu(await screen.findByRole('button', { name: /Floor lamp/ }))
-  await screen.findByRole('dialog')
-  // rgb(255, 167, 87) is a hue of 28.6° at 65.9 %, not the sliders' starting point.
-  expect(screen.getByRole('slider', { name: /Hue/ })).toHaveValue('29')
-  expect(screen.getByRole('slider', { name: /Saturation/ })).toHaveValue('66')
+  expect(screen.queryByRole('button', { name: /Turn off|Turn on|Colour at/ })).not.toBeInTheDocument()
 })
 
 // -- styles and the phone ------------------------------------------------------
@@ -529,12 +389,16 @@ const EVERY_STYLE: HomeAnswer = {
   lights: Object.fromEntries(LAMP_STYLES.map((_, index) => [`l${index}`, { ...OFFER.lights[1], missing: false as const }])),
 }
 
-it('draws a lamp in each of the ten styles, each one a switch with its name', async () => {
+it('draws a lamp in each of the ten styles, each one read-only with its name', async () => {
   show(EVERY_STYLE, { canAct: true })
-  await screen.findAllByRole('button', { name: /Floor lamp/ })
-  const drawn = screen.getAllByRole('button', { name: /Floor lamp/ })
+  await screen.findAllByText('Floor lamp')
+  const drawn = [...document.querySelectorAll<HTMLElement>('[data-lamp]')].filter((one) => one.getAttribute('aria-label')?.startsWith('Floor lamp'))
   expect(drawn.map((one) => one.getAttribute('data-style'))).toEqual([...LAMP_STYLES])
-  for (const one of drawn) expect(one).toHaveAttribute('aria-pressed', 'true')
+  for (const one of drawn) {
+    expect(one).toHaveAttribute('aria-label', expect.stringContaining('62 %'))
+    expect(one.tagName).not.toBe('BUTTON')
+  }
+  expect(screen.queryByRole('button', { name: /Floor lamp/ })).not.toBeInTheDocument()
 })
 
 it('changes the style of a lamp while the page is arranged, and saves it', async () => {
@@ -613,8 +477,10 @@ it('gives each style its own drawing, and shows in it how bright the lamp is', a
     layout: { ...EVERY_STYLE.layout, elements: [...EVERY_STYLE.layout.elements, { id: 'dark', type: 'light', x: 16, y: 200, rid: 'r-path', entity_id: 'light.garden_path', name: 'Garden path', style: 'slider' }] },
     lights: { ...EVERY_STYLE.lights, dark: { ...OFFER.lights[2], missing: false } },
   }, { canAct: true })
-  await screen.findAllByRole('button', { name: /Floor lamp/ })
-  for (const one of screen.getAllByRole('button', { name: /Floor lamp/ })) {
+  await screen.findAllByText('Floor lamp')
+  const floorLamps = [...document.querySelectorAll<HTMLElement>('[data-lamp]')].filter((one) => one.getAttribute('aria-label')?.startsWith('Floor lamp'))
+  expect(floorLamps).toHaveLength(LAMP_STYLES.length)
+  for (const one of floorLamps) {
     const style = one.getAttribute('data-style') ?? ''
     const drawing = DRAWING[style]
     expect(one.matches(drawing) || one.querySelector(drawing) !== null, style).toBe(true)

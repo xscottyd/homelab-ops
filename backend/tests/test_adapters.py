@@ -362,16 +362,17 @@ async def test_weather_unknown_place_is_a_readable_error(ctx: Context) -> None:
 
 
 @respx.mock
-async def test_home_assistant_entity_and_toggle(ctx: Context) -> None:
+async def test_home_assistant_entity_is_read_only(ctx: Context) -> None:
     config = {"url": "http://ha:8123", "token": "llat"}
     respx.get("http://ha:8123/api/states/light.kitchen").mock(return_value=httpx.Response(200, json={"entity_id": "light.kitchen", "state": "on", "attributes": {"friendly_name": "Kitchen"}, "last_changed": "2026-09-05T10:11:12+00:00"}))
     call = respx.post("http://ha:8123/api/services/light/turn_off").mock(return_value=httpx.Response(200, json=[]))
     ha = get_adapter("homeassistant")
     data = await ha.fetch("entity", config, {"entity_id": "light.kitchen"}, ctx)
-    assert data.primary["value"] == "on" and data.actions[0].id == "light.turn_off"
+    assert data.primary["value"] == "on" and data.actions == []
     assert respx.calls.last.request.headers["Authorization"] == "Bearer llat"
-    await ha.action("entity", "light.turn_off", {"entity_id": "light.kitchen"}, config, {}, ctx)
-    assert call.called
+    with pytest.raises(AdapterError) as failure:
+        await ha.action("entity", "light.turn_off", {"entity_id": "light.kitchen"}, config, {}, ctx)
+    assert failure.value.code == "read_only" and not call.called
     # Live states from the WebSocket listener win over REST.
     ctx.cache["hass_states"] = {"sensor.temp": {"entity_id": "sensor.temp", "state": "21.5", "attributes": {"unit_of_measurement": "°C", "friendly_name": "Temp"}}}
     live = await ha.fetch("entity", config, {"entity_id": "sensor.temp"}, ctx)

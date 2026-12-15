@@ -1,21 +1,17 @@
-import { Activity, ChevronDown, ChevronUp, Palette, Square, Trash2 } from 'lucide-react'
+import { Activity, Palette, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { COVERS_STYLES, sceneHolds, type CoverState, type CoversStyle, type CoverWish, type HomeCovers } from '../../lib/home'
+import { COVERS_STYLES, sceneHolds, type CoverState, type CoversStyle, type HomeCovers } from '../../lib/home'
 import { coverWords } from './CoverControl'
 import { Rename } from './Rename'
 
 interface Props {
   element: HomeCovers
   covers: Record<string, CoverState>
-  /** Positions asked and not yet answered, by entity id. */
-  aims: Record<string, number>
   arranging: boolean
   wide: boolean
   width: number | null
-  /** Null for who may only look. */
-  onWish: ((wish: CoverWish) => void) | null
   /** The details of one cover of the card. */
   onDetails: (entity: string) => void
   onStyle: (style: CoversStyle) => void
@@ -25,36 +21,26 @@ interface Props {
 }
 
 /**
- * F: covers moved together, all up, stop or all down, each with where it
- * stands and its details at a tap; G: positions of the card's own, a tap sends
- * every cover of the card there, and the one they all stand at is lit.
+ * F: covers of a group, each with where it stands and its details at a tap;
+ * G: positions of the card's own, lit where the covers all stand. Read-only.
  */
-export function CoversCard({ element, covers, aims, arranging, wide, width, onWish, onDetails, onStyle, onSensors, onRemove, onTitle }: Props) {
+export function CoversCard({ element, covers, arranging, wide, width, onDetails, onStyle, onSensors, onRemove, onTitle }: Props) {
   const { t } = useTranslation()
   const [choosing, setChoosing] = useState(false)
-  const live = Boolean(onWish) && !arranging
   const states = element.sensors.map((sensor) => covers[sensor.entity_id])
   const size = wide ? undefined : width !== null ? { width } : undefined
-  const stoppable = states.some((one) => one && !one.missing && one.stoppable)
   const title = element.title || (element.style === 'scenes' ? t('homePage.covers.allCovers') : t('homePage.covers.group'))
   return (
     <div className={`relative ${wide ? 'w-full' : 'w-fit'}`} data-covers={element.id} data-style={element.style}>
       <div className="stat-card" style={size}>
         <div className="flex items-center gap-2">
           <b className="text-[13px] font-semibold truncate">{title}</b>
-          {element.style === 'group' && live && (
-            <span className="ml-auto flex gap-1.5">
-              <button type="button" className="cover-button" onClick={() => onWish?.({ action: 'open' })} aria-label={t('homePage.covers.raiseAll')}><ChevronUp size={15} /></button>
-              {stoppable && <button type="button" className="cover-button" onClick={() => onWish?.({ action: 'stop' })} aria-label={t('homePage.covers.stopAll')}><Square size={10} fill="currentColor" /></button>}
-              <button type="button" className="cover-button" onClick={() => onWish?.({ action: 'close' })} aria-label={t('homePage.covers.lowerAll')}><ChevronDown size={15} /></button>
-            </span>
-          )}
         </div>
         {element.style === 'group' ? (
           <ul className="grid gap-1.5 mt-2.5">
             {element.sensors.map((sensor) => {
               const said = covers[sensor.entity_id]
-              const words = coverWords(said, aims[sensor.entity_id], t)
+              const words = coverWords(said, undefined, t)
               const name = said && !said.missing && said.name ? said.name : sensor.name
               return (
                 <li key={sensor.entity_id}>
@@ -75,10 +61,10 @@ export function CoversCard({ element, covers, aims, arranging, wide, width, onWi
             {(element.scenes ?? []).map((scene, index) => {
               const on = sceneHolds(scene, states)
               return (
-                <button key={index} type="button" className={`cover-scene ${on ? 'is-on' : ''}`} disabled={!live} onClick={() => onWish?.({ scene: index })} aria-pressed={on} data-scene={index}>
+                <div key={index} className={`cover-scene ${on ? 'is-on' : ''}`} data-scene={index} data-on={on ? '' : undefined}>
                   <span className="truncate block">{scene.name}</span>
                   <b className="num block text-[16px] mt-0.5">{scene.position} %</b>
-                </button>
+                </div>
               )
             })}
           </div>

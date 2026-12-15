@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { Activity, Plug, Power, ShieldCheck, ToggleRight, Trash2 } from 'lucide-react'
+import { Activity, Plug, Power, ToggleRight, Trash2 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -19,7 +19,7 @@ export function watts(value: number | null | undefined): string {
   return value >= 1000 ? `${(value / 1000).toFixed(value >= 10_000 ? 0 : 1)} kW` : `${Math.round(value)} W`
 }
 
-/** How a switch stands, in the page's words: on with what it draws, off, switching, offline, or gone from Home Assistant. */
+/** How a switch stands, in the page's words: on with what it draws, off, offline, or gone from Home Assistant. */
 export function switchWords(said: Said, wanted: boolean | undefined, t: (key: string, options?: Record<string, unknown>) => string): { text: string; on: boolean; quiet: boolean; missing: boolean; pending: boolean } {
   if (!said) return { text: '…', on: false, quiet: true, missing: false, pending: false }
   if (said.missing) return { text: t('homePage.sensors.missing'), on: false, quiet: true, missing: true, pending: false }
@@ -61,94 +61,59 @@ function Rocker({ on }: { on: boolean }) {
   )
 }
 
-/** The toggle of a phone: a knob that slides right while on. */
-export function Toggle({ on, label, disabled, onFlip, small = false }: { on: boolean; label: string; disabled: boolean; onFlip: () => void; small?: boolean }) {
+/** The visual toggle of a switch, shown read-only. */
+export function Toggle({ on, label, small = false }: { on: boolean; label: string; small?: boolean }) {
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} className={`switch-toggle ${on ? 'is-on' : ''} ${small ? 'is-small' : ''}`}
-      onClick={(event) => {
-        event.stopPropagation()
-        onFlip()
-      }}>
+    <span role="img" aria-label={label} className={`switch-toggle ${on ? 'is-on' : ''} ${small ? 'is-small' : ''}`}>
       <i />
-    </button>
-  )
-}
-
-/** Asked before a switch goes off, when the element says so: the fridge, the server, the router this page comes through. */
-export function ConfirmOff({ name, onYes, onNo }: { name: string; onYes: () => void; onNo: () => void }) {
-  const { t } = useTranslation()
-  return (
-    <Dialog open onClose={onNo} title={t('homePage.switches.confirmTitle', { name })} size="sm"
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onNo}>{t('common.cancel')}</button>
-          <button type="button" className="btn btn-danger" onClick={onYes}>{t('homePage.switches.switchOff')}</button>
-        </>
-      }>
-      <p className="text-sm text-muted" data-confirm>{t('homePage.switches.confirmText')}</p>
-    </Dialog>
+    </span>
   )
 }
 
 interface Props {
   element: HomeSwitch
   said: Said
-  /** On or off asked and not yet answered. */
-  wanted: boolean | undefined
   arranging: boolean
   wide: boolean
   width: number | null
   pageId: number
-  /** Null for who may only look. */
-  onSwitch: ((on: boolean) => void) | null
   onStyle: (style: SwitchStyle) => void
-  onConfirm: (confirm: boolean) => void
   onRemove: () => void
   haName: string
   onLabel: (label: string) => void
 }
 
 /**
- * A switch or a helper in one of six styles: a tap switches it, asked first
- * before it goes off where the element says so; holding it or a right click
- * opens its details with what it draws and used today.
+ * A switch or a helper in one of six styles, showing whether it is on and
+ * what it draws; a tap or right click opens its read-only details.
  */
-export function SwitchControl({ element, said, wanted, arranging, wide, width, pageId, onSwitch, onStyle, onConfirm, onRemove, haName, onLabel }: Props) {
+export function SwitchControl({ element, said, arranging, wide, width, pageId, onStyle, onRemove, haName, onLabel }: Props) {
   const { t } = useTranslation()
   const info = known(said)
-  const words = switchWords(said, wanted, t)
+  const words = switchWords(said, undefined, t)
   const name = element.label || info?.name || element.name
-  const live = Boolean(onSwitch) && !arranging && Boolean(info) && !info?.unavailable
-  const [asking, setAsking] = useState(false)
   const [details, setDetails] = useState(false)
-  const flip = () => {
-    if (!live || words.pending) return
-    if (words.on && element.confirm) {
-      setAsking(true)
-      return
-    }
-    onSwitch?.(!words.on)
-  }
   const main = {
-    onClick: () => (arranging ? undefined : flip()),
+    onClick: () => {
+      if (!arranging) setDetails(true)
+    },
     onContextMenu: (event: React.MouseEvent) => {
       if (arranging) return
       event.preventDefault()
       setDetails(true)
     },
-    role: 'switch',
-    'aria-checked': words.on,
+    role: 'button',
     tabIndex: arranging ? -1 : 0,
     onKeyDown: (event: React.KeyboardEvent) => {
-      if (event.key === 'Enter' || event.key === ' ') {
+      if (event.key === 'Enter' || event.key === ' ' || event.key === 'ContextMenu') {
         event.preventDefault()
-        flip()
+        if (!arranging) setDetails(true)
       }
     },
     'aria-label': `${name}: ${words.text}`,
     'data-main': '',
   }
-  const state = `switch ${words.on ? 'is-on' : ''} ${words.pending ? 'is-pending' : ''} ${words.quiet && !words.missing ? 'is-offline' : ''} ${words.missing ? 'is-missing' : ''}`
+  const state = `switch ${words.on ? 'is-on' : ''} ${words.quiet && !words.missing ? 'is-offline' : ''} ${words.missing ? 'is-missing' : ''}`
   const sized = wide ? { width: '100%' } : width !== null ? { width } : undefined
   let face: ReactNode
   if (element.style === 'pill') {
@@ -171,12 +136,12 @@ export function SwitchControl({ element, said, wanted, arranging, wide, width, p
     const sub = element.entity_id.startsWith('input_boolean.') ? t('homePage.switches.helper')
       : [info?.device_class === 'outlet' ? t('homePage.switches.outlet') : '', info?.on && typeof info.power === 'number' ? watts(info.power) : ''].filter(Boolean).join(' · ')
     face = (
-      <div className={`sensor-tile switch-row ${state}`} style={sized} onContextMenu={main.onContextMenu}>
+      <div className={`sensor-tile switch-row ${state}`} style={sized} {...main}>
         <div className="flex-1 min-w-0">
           <Marquee text={name} className="text-[13px] font-medium" />
-          <div className="text-[11px] text-muted truncate" data-state>{words.quiet || words.pending ? words.text : sub}</div>
+          <div className="text-[11px] text-muted truncate" data-state>{words.quiet ? words.text : sub}</div>
         </div>
-        <Toggle on={words.on} label={name} disabled={!live || words.pending} onFlip={flip} />
+        <Toggle on={words.on} label={name} />
       </div>
     )
   } else if (element.style === 'tile') {
@@ -184,7 +149,7 @@ export function SwitchControl({ element, said, wanted, arranging, wide, width, p
       <div className={`sensor-tile reading ${state} cursor-pointer`} {...main}>
         <Marquee text={name} className="text-[11.5px] text-muted" />
         <span className="num text-[24px] font-semibold mt-1.5 leading-tight">{info && typeof info.power === 'number' ? watts(info.on ? info.power : 0) : words.on ? t('homePage.switches.onWord') : t('homePage.switches.offWord')}</span>
-        <span className={`mt-auto text-[12px] ${words.on ? 'text-ok' : 'text-muted'}`} data-state>{words.quiet || words.pending ? words.text : words.on ? t('homePage.on') : t('homePage.off')}</span>
+        <span className={`mt-auto text-[12px] ${words.on ? 'text-ok' : 'text-muted'}`} data-state>{words.quiet ? words.text : words.on ? t('homePage.on') : t('homePage.off')}</span>
       </div>
     )
   } else {
@@ -202,33 +167,21 @@ export function SwitchControl({ element, said, wanted, arranging, wide, width, p
       {face}
       {arranging && (
         <SensorTools styles={SWITCH_STYLES} current={element.style} group="switchStyles" onStyle={(style) => onStyle(style as SwitchStyle)} onRemove={onRemove}
-          removeLabel={t('homePage.switches.remove')} width={width} wide={wide} rename={{ label: element.label ?? '', fallback: haName, onLabel }}
-          extra={(
-            <button type="button" className={`btn btn-icon h-6 w-6 rounded-full glass-strong ${element.confirm ? 'text-accent' : ''}`} onClick={() => onConfirm(!element.confirm)}
-              aria-pressed={Boolean(element.confirm)} aria-label={t('homePage.switches.askFirst')} title={t('homePage.switches.askFirst')}>
-              <ShieldCheck size={12} />
-            </button>
-          )} />
+          removeLabel={t('homePage.switches.remove')} width={width} wide={wide} rename={{ label: element.label ?? '', fallback: haName, onLabel }} />
       )}
-      {asking && <ConfirmOff name={name} onNo={() => setAsking(false)} onYes={() => {
-        setAsking(false)
-        onSwitch?.(false)
-      }} />}
-      {details && <SwitchDetails name={name} said={said} words={words} live={live} pageId={pageId} elementId={element.id} onFlip={flip} onClose={() => setDetails(false)} />}
+      {details && <SwitchDetails name={name} said={said} words={words} pageId={pageId} elementId={element.id} onClose={() => setDetails(false)} />}
     </div>
   )
 }
 
-/** N: a switch's details: what it draws now, used today, on since when, and the switch. */
-export function SwitchDetails({ name, said, words, live, pageId, elementId, member, onFlip, onClose }: {
+/** N: a switch's details: what it draws now, used today, on since when, read-only. */
+export function SwitchDetails({ name, said, words, pageId, elementId, member, onClose }: {
   name: string
   said: Said
   words: ReturnType<typeof switchWords>
-  live: boolean
   pageId: number
   elementId: string
   member?: string
-  onFlip: () => void
   onClose: () => void
 }) {
   const { t, i18n } = useTranslation()
@@ -250,8 +203,8 @@ export function SwitchDetails({ name, said, words, live, pageId, elementId, memb
           {since && <span>{words.on ? t('homePage.switches.onSince') : t('homePage.switches.offSince')} <b className="text-[var(--nd-text)]">{since}</b></span>}
         </div>
         <div className="flex items-center justify-between">
-          <span className="text-sm">{words.quiet ? words.text : t('homePage.switches.switch')}</span>
-          <Toggle on={words.on} label={name} disabled={!live || words.pending} onFlip={onFlip} />
+          <span className="text-sm">{words.quiet ? words.text : words.on ? t('homePage.on') : t('homePage.off')}</span>
+          <Toggle on={words.on} label={name} />
         </div>
       </div>
     </Dialog>
@@ -261,28 +214,22 @@ export function SwitchDetails({ name, said, words, live, pageId, elementId, memb
 interface CardProps {
   element: HomeSwitches
   actions: Record<string, ActionState>
-  wanted: Record<string, boolean>
   arranging: boolean
   wide: boolean
   width: number | null
   pageId: number
-  onSwitch: ((on: boolean, member?: string) => void) | null
-  onConfirm: (confirm: boolean) => void
   onSensors: () => void
   onRemove: () => void
   onTitle: (title: string) => void
 }
 
-/** K: switches together, all on or all off, what they draw together, each with its own toggle and details. */
-export function SwitchesCard({ element, actions, wanted, arranging, wide, width, pageId, onSwitch, onConfirm, onSensors, onRemove, onTitle }: CardProps) {
+/** K: switches together, what they draw together, each with its state and read-only details. */
+export function SwitchesCard({ element, actions, arranging, wide, width, pageId, onSensors, onRemove, onTitle }: CardProps) {
   const { t } = useTranslation()
-  const [asking, setAsking] = useState<{ member?: string; name: string } | null>(null)
   const [details, setDetails] = useState<string | null>(null)
   const size = wide ? undefined : width !== null ? { width } : undefined
   const total = totalPower(element.sensors, actions)
-  const live = Boolean(onSwitch) && !arranging
   const title = element.title || t('homePage.switches.group')
-  const off = (member?: string, name = title) => (element.confirm ? setAsking({ member, name }) : onSwitch?.(false, member))
   const detailed = element.sensors.find((one) => one.entity_id === details)
   return (
     <div className={`relative ${wide ? 'w-full' : 'w-fit'}`} data-switches={element.id}>
@@ -290,18 +237,12 @@ export function SwitchesCard({ element, actions, wanted, arranging, wide, width,
         <div className="flex items-center gap-2">
           <b className="text-[13px] font-semibold truncate">{title}</b>
           {total !== null && <small className="num text-[11px] text-muted ml-auto whitespace-nowrap" data-total>{t('homePage.switches.total', { value: watts(total) })}</small>}
-          {live && (
-            <span className={`flex gap-1.5 ${total === null ? 'ml-auto' : ''}`}>
-              <button type="button" className="switch-all" onClick={() => onSwitch?.(true)}>{t('homePage.switches.allOn')}</button>
-              <button type="button" className="switch-all" onClick={() => off()}>{t('homePage.switches.allOff')}</button>
-            </span>
-          )}
         </div>
         <ul className="grid gap-2 mt-2.5">
           {element.sensors.map((sensor) => {
             const said = actions[sensor.entity_id]
             const info = known(said)
-            const words = switchWords(said, wanted[sensor.entity_id], t)
+            const words = switchWords(said, undefined, t)
             const name = info?.name || sensor.name
             return (
               <li key={sensor.entity_id} className={`flex items-center gap-2.5 text-[12.5px] ${words.quiet ? 'text-muted' : ''}`} data-member={sensor.entity_id}
@@ -310,11 +251,10 @@ export function SwitchesCard({ element, actions, wanted, arranging, wide, width,
                   event.preventDefault()
                   setDetails(sensor.entity_id)
                 }}>
-                <Toggle on={words.on} small label={name} disabled={!live || !info || info.unavailable || words.pending}
-                  onFlip={() => (words.on ? off(sensor.entity_id, name) : onSwitch?.(true, sensor.entity_id))} />
+                <Toggle on={words.on} small label={name} />
                 <button type="button" className="truncate flex-1 min-w-0 text-left" onClick={() => !arranging && setDetails(sensor.entity_id)} disabled={arranging}>{name}</button>
                 <small className={`num text-[11px] whitespace-nowrap ${words.missing ? 'text-bad' : 'text-muted'}`}>
-                  {words.quiet || words.pending ? words.text : words.on ? (typeof info?.power === 'number' ? watts(info.power) : t('homePage.on')) : t('homePage.off')}
+                  {words.quiet ? words.text : words.on ? (typeof info?.power === 'number' ? watts(info.power) : t('homePage.on')) : t('homePage.off')}
                 </small>
               </li>
             )
@@ -325,10 +265,6 @@ export function SwitchesCard({ element, actions, wanted, arranging, wide, width,
         <>
           {!wide && <span className="home-grip" data-resize aria-hidden title={t('homePage.dragWidth')} />}
           <span className="home-tools" data-element-tool>
-            <button type="button" className={`btn btn-icon h-6 w-6 rounded-full glass-strong ${element.confirm ? 'text-accent' : ''}`} onClick={() => onConfirm(!element.confirm)}
-              aria-pressed={Boolean(element.confirm)} aria-label={t('homePage.switches.askFirst')} title={t('homePage.switches.askFirst')}>
-              <ShieldCheck size={12} />
-            </button>
             <button type="button" className="btn btn-icon h-6 w-6 rounded-full glass-strong" onClick={onSensors} aria-label={t('homePage.stats.chooseSensors')} title={t('homePage.stats.chooseSensors')}>
               <Activity size={12} />
             </button>
@@ -339,19 +275,13 @@ export function SwitchesCard({ element, actions, wanted, arranging, wide, width,
           </span>
         </>
       )}
-      {asking && <ConfirmOff name={asking.name} onNo={() => setAsking(null)} onYes={() => {
-        const member = asking.member
-        setAsking(null)
-        onSwitch?.(false, member)
-      }} />}
       {detailed && (() => {
         const said = actions[detailed.entity_id]
-        const words = switchWords(said, wanted[detailed.entity_id], t)
+        const words = switchWords(said, undefined, t)
         const info = known(said)
         const name = info?.name || detailed.name
         return (
-          <SwitchDetails name={name} said={said} words={words} live={live && Boolean(info) && !info?.unavailable} pageId={pageId} elementId={element.id} member={detailed.entity_id}
-            onFlip={() => (words.on ? off(detailed.entity_id, name) : onSwitch?.(true, detailed.entity_id))} onClose={() => setDetails(null)} />
+          <SwitchDetails name={name} said={said} words={words} pageId={pageId} elementId={element.id} member={detailed.entity_id} onClose={() => setDetails(null)} />
         )
       })()}
     </div>

@@ -47,7 +47,7 @@ async def test_adguard_shows_the_share_it_blocked(ctx: Context) -> None:
     data = await get_adapter("adguard").fetch("summary", {"url": ADGUARD, "username": "admin", "password": "x"}, {}, ctx)
     assert data.primary == {"label": "Blocked", "value": 17.0, "unit": "%"}
     assert data.metrics == {"blocked_percent": 17.0, "queries": 20_000.0}
-    assert [action.id for action in data.actions] == ["disable"]
+    assert data.actions == []
 
 
 @respx.mock

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..adapters.base import AdapterError
 from . import hass_registry
 
 #: ``CoverEntityFeature``.
@@ -67,55 +66,3 @@ def pick_covers(entities: list[dict[str, Any]], devices: list[dict[str, Any]], a
 async def covers(config: dict[str, Any], cache: dict[str, Any], *, demo: bool = False) -> list[dict[str, Any]]:
     entities, devices, areas, states, _unit = await hass_registry.house(config, cache, demo=demo)
     return pick_covers(entities, devices, areas, states)
-
-
-def service_for(cover: dict[str, Any], *, action: str | None = None, position: int | None = None,
-                tilt: int | None = None) -> tuple[str, str, dict[str, Any]]:
-    """The service and its data for what was asked of a cover, or ``not_supported`` when it cannot.
-
-    A cover without a position is opened or closed for 100 and 0 and refused
-    anything between; one without slats is refused an angle.
-    """
-    name = cover.get("name", "This cover")
-    if tilt is not None:
-        if not cover.get("tiltable"):
-            raise AdapterError(f"{name} has no slats to turn.", code="not_supported")
-        return "cover", "set_cover_tilt_position", {"tilt_position": max(0, min(100, int(tilt)))}
-    if position is not None:
-        position = max(0, min(100, int(position)))
-        if cover.get("settable"):
-            return "cover", "set_cover_position", {"position": position}
-        if position in (0, 100):
-            action = "open" if position == 100 else "close"
-        else:
-            raise AdapterError(f"{name} only opens and closes all the way.", code="not_supported")
-    if action == "stop":
-        if not cover.get("stoppable"):
-            raise AdapterError(f"{name} cannot be stopped on its way.", code="not_supported")
-        return "cover", "stop_cover", {}
-    if action == "open":
-        if not cover.get("can_open"):
-            raise AdapterError(f"{name} does not open.", code="not_supported")
-        return "cover", "open_cover", {}
-    if action == "close":
-        if not cover.get("can_close"):
-            raise AdapterError(f"{name} does not close.", code="not_supported")
-        return "cover", "close_cover", {}
-    raise AdapterError("Ask a cover to open, close, stop or go to a position.", code="not_supported")
-
-
-def switch_demo(states: dict[str, dict[str, Any]], state: dict[str, Any], service: str, data: dict[str, Any]) -> dict[str, Any]:
-    """A demo cover goes where it is sent at once; a real one takes its time, and its page shows it moving."""
-    attributes = dict(state.get("attributes") or {})
-    position = attributes.get("current_position", 100 if state.get("state") == "open" else 0)
-    if service == "open_cover":
-        position = 100
-    elif service == "close_cover":
-        position = 0
-    elif service == "set_cover_position":
-        position = data["position"]
-    elif service == "set_cover_tilt_position":
-        attributes["current_tilt_position"] = data["tilt_position"]
-    attributes["current_position"] = position
-    states[state["entity_id"]] = {**state, "state": "closed" if position == 0 else "open", "attributes": attributes}
-    return states[state["entity_id"]]

@@ -19,8 +19,6 @@ export interface ClimateFaceInput {
   icon: ReactNode
   /** A sensor that went: the reading is the thermostat's own, marked. */
   fallback: boolean
-  /** A target being asked and not yet confirmed. */
-  setting?: boolean
 }
 
 /** What the control around a thermostat's drawing wears, and what is inside it. */
@@ -37,7 +35,7 @@ export interface ClimateFace {
  * 20.10.2026), with its sizes; the tenth, the pill, is drawn by
  * ``ClimateControl`` itself, with its plus and minus.
  */
-export function climateFace({ style, info, name, target, aim, quiet, colour, working, icon, fallback, setting = false }: ClimateFaceInput): ClimateFace {
+export function climateFace({ style, info, name, target, aim, quiet, colour, working, icon, fallback }: ClimateFaceInput): ClimateFace {
   const on = Boolean(info?.on) && !quiet
   const reading = temperature(info?.reading ?? null)
   const lc = { '--lc': colour } as CSSProperties
@@ -126,7 +124,7 @@ export function climateFace({ style, info, name, target, aim, quiet, colour, wor
         <span className={`climate-valve ${working ? 'is-on' : ''}`}>
           <span className="climate-valve-ribs" />
           <span className="climate-valve-mark" style={{ transform: `translateX(-50%) rotate(${-135 + 270 * shareOf(range, target)}deg)` }} />
-          <span className={`num climate-valve-num ${setting && on ? 'is-setting' : ''}`} data-target>{quiet ? '–' : !on ? '❄' : setting ? aim : level}</span>
+          <span className="num climate-valve-num" data-target>{quiet ? '–' : !on ? '❄' : level}</span>
         </span>
       ), <><Marquee text={name} /><span className="num" data-reading>{reading}{mark}</span></>), round: true }
     }

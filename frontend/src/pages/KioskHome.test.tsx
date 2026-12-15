@@ -1,10 +1,10 @@
 /**
- * A wall display shows a home page with its lamps, and switches them only
- * when its token allows actions. Before, a display drew every page as a grid
- * of cards, and a home page has none: the wall stayed empty.
+ * A wall display shows a home page with its lamps read-only, whether or not
+ * its token allows actions. Before, a display drew every page as a grid of
+ * cards, and a home page has none: the wall stayed empty.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -57,13 +57,21 @@ function wall() {
 }
 
 describe('a home page on a wall display', () => {
-  it('shows its lamps in their style and switches one when the display may act', async () => {
+  it('shows its lamps read-only and issues no mutation when the display may act', async () => {
     state.allow = true
+    state.posted = []
     wall()
-    const hall = await screen.findByRole('button', { name: /Hall light/ })
-    expect(hall).toHaveAttribute('data-style', 'round')
-    fireEvent.click(hall)
-    await waitFor(() => expect(state.posted).toEqual([{ path: '/pages/7/home/lights/hall', body: { on: true } }]))
+    const hall = await screen.findByText('Hall light')
+    const lamp = hall.closest('[data-lamp]') as HTMLElement
+    expect(lamp).toHaveAttribute('data-style', 'round')
+    expect(lamp).toHaveAttribute('aria-label', expect.stringContaining('off'))
+    expect(screen.queryByRole('button', { name: /Hall light/ })).not.toBeInTheDocument()
+    fireEvent.click(lamp)
+    fireEvent.contextMenu(lamp)
+    fireEvent.pointerDown(lamp, { pointerId: 1, button: 0, clientX: 10, clientY: 10 })
+    fireEvent.pointerUp(lamp, { pointerId: 1, clientX: 10, clientY: 10 })
+    expect(state.posted).toEqual([])
+    expect(lamp).toHaveAttribute('aria-label', expect.stringContaining('off'))
   })
 
   it('only shows them to a display that may look and nothing more', async () => {
@@ -71,6 +79,10 @@ describe('a home page on a wall display', () => {
     state.posted = []
     wall()
     await screen.findByText('Hall light')
+    const lamp = (await screen.findByText('Hall light')).closest('[data-lamp]') as HTMLElement
+    expect(lamp).toHaveAttribute('data-style', 'round')
     expect(screen.queryByRole('button', { name: /Hall light/ })).not.toBeInTheDocument()
+    fireEvent.click(lamp)
+    expect(state.posted).toEqual([])
   })
 })
