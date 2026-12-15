@@ -2745,6 +2745,8 @@
     "One per line. A group stands for the entities in it.": "每行一个。组代表其中包含的实体。",
     "Sum": "总和",
     "Count of those on or open": "开启或打开的数量",
+    "Count of those at home": "在家的数量",
+    "Count of those unavailable or unknown": "不可用或未知的数量",
     "Leave empty to take the unit of the entities, when they share one.": "留空则使用实体的单位（若相同）。",
     "History chart": "历史图表",
     "Several entities as lines over the last hour, six hours, day or week, from Home Assistant's history.": "多个实体以曲线显示最近一小时、六小时、一天或一周的数据，来自 Home Assistant 的历史记录。",

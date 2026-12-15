@@ -31,6 +31,22 @@ RECONNECT_SECONDS = 15
 TOUCH_INTERVAL = 1.0
 
 
+class _TokenRejected(Exception):
+    """The WebSocket refused the long-lived token."""
+
+
+def watched_entities(options: dict[str, Any]) -> list[str]:
+    """Entity ids one widget's options select.
+
+    A line of ``entity_ids`` may label itself after a ``|`` (summary and
+    history cards); the label is not part of the entity id. An entity named
+    twice in one widget is watched once.
+    """
+    named = [str(options.get("entity_id") or "")]
+    named += [line.partition("|")[0] for line in str(options.get("entity_ids") or "").splitlines()]
+    return list(dict.fromkeys(name.strip() for name in named if name.strip()))
+
+
 def ssl_options(url: str, config: dict[str, Any]) -> dict[str, Any]:
     """What to hand ``websockets.connect`` about certificates.
 
@@ -107,40 +123,57 @@ class HassListener:
             try:
                 async with websockets.connect(url, max_size=16 * 1024 * 1024, open_timeout=15,
                                               **ssl_options(url, config)) as socket:
-                    await socket.recv()  # auth_required
-                    await socket.send(json.dumps({"type": "auth", "access_token": config.get("token", "")}))
-                    reply = json.loads(await socket.recv())
-                    if reply.get("type") != "auth_ok":
-                        logger.warning("Home Assistant %s rejected the token over WebSocket.", integration_id)
-                        cache.pop("hass_states", None)
-                        await asyncio.sleep(RECONNECT_SECONDS * 4)
-                        continue
-                    await socket.send(json.dumps({"id": 1, "type": "get_states"}))
-                    await socket.send(json.dumps({"id": 2, "type": "subscribe_events", "event_type": "state_changed"}))
-                    states: dict[str, Any] = cache.setdefault("hass_states", {})
-                    async for raw in socket:
-                        message = json.loads(raw)
-                        if message.get("id") == 1 and message.get("type") == "result":
-                            for entity in message.get("result") or []:
-                                states[entity["entity_id"]] = entity
-                            logger.info("Home Assistant %s: %d states loaded.", integration_id, len(states))
-                        elif message.get("type") == "event":
-                            data = (message.get("event") or {}).get("data") or {}
-                            entity_id = data.get("entity_id")
-                            new_state = data.get("new_state")
-                            if entity_id and new_state:
-                                states[entity_id] = new_state
-                                self._touch(integration_id, entity_id)
-                                try:
-                                    home_live.touched(integration_id, cache, entity_id, new_state)
-                                except Exception as failure:  # noqa: BLE001 - a page, not the listener
-                                    logger.warning("Home Assistant %s: a home page missed %s (%s).", integration_id, entity_id, failure.__class__.__name__)
+                    await self._session(integration_id, socket, config, cache)
             except asyncio.CancelledError:
                 raise
+            except _TokenRejected:
+                cache.pop("hass_states", None)
+                await asyncio.sleep(RECONNECT_SECONDS * 4)
+                continue
             except Exception as error:  # noqa: BLE001
                 logger.info("Home Assistant %s WebSocket closed (%s); reconnecting.", integration_id, error.__class__.__name__)
                 cache.pop("hass_states", None)
+            else:
+                cache.pop("hass_states", None)
             await asyncio.sleep(RECONNECT_SECONDS)
+
+    async def _session(self, integration_id: int, socket: Any, config: dict[str, Any], cache: dict[str, Any]) -> None:
+        """One WebSocket connection: authenticate, load every state once, then follow state changes."""
+        await socket.recv()  # auth_required
+        await socket.send(json.dumps({"type": "auth", "access_token": config.get("token", "")}))
+        reply = json.loads(await socket.recv())
+        if reply.get("type") != "auth_ok":
+            logger.warning("Home Assistant %s rejected the token over WebSocket.", integration_id)
+            cache.pop("hass_states", None)
+            raise _TokenRejected
+        # A reconnect must not keep what an earlier connection knew as current;
+        # get_states reloads every entity the house has now.
+        cache.pop("hass_states", None)
+        await socket.send(json.dumps({"id": 1, "type": "get_states"}))
+        await socket.send(json.dumps({"id": 2, "type": "subscribe_events", "event_type": "state_changed"}))
+        async for raw in socket:
+            self.handle_message(integration_id, cache, json.loads(raw))
+
+    def handle_message(self, integration_id: int, cache: dict[str, Any], message: dict[str, Any]) -> None:
+        """Apply one decoded WebSocket frame to the live state cache."""
+        if message.get("id") == 1 and message.get("type") == "result":
+            states = cache.setdefault("hass_states", {})
+            for entity in message.get("result") or []:
+                states[entity["entity_id"]] = entity
+            logger.info("Home Assistant %s: %d states loaded.", integration_id, len(states))
+        elif message.get("type") == "event":
+            data = (message.get("event") or {}).get("data") or {}
+            entity_id = data.get("entity_id")
+            new_state = data.get("new_state")
+            if entity_id and new_state:
+                states = cache.setdefault("hass_states", {})
+                states[entity_id] = new_state
+                if entity_id in self._watchers(integration_id):
+                    self._touch(integration_id, entity_id)
+                try:
+                    home_live.touched(integration_id, cache, entity_id, new_state)
+                except Exception as failure:  # noqa: BLE001 - a page, not the listener
+                    logger.warning("Home Assistant %s: a home page missed %s (%s).", integration_id, entity_id, failure.__class__.__name__)
 
     def _watchers(self, integration_id: int) -> dict[str, list[int]]:
         """Which widgets watch which entity, read once and kept.
@@ -157,9 +190,7 @@ class HassListener:
         found: dict[str, list[int]] = {}
         with db_session() as db:
             for widget in db.scalars(select(Widget).where(Widget.integration_id == integration_id)):
-                options = widget.options or {}
-                shown = [str(options.get("entity_id") or "")] + str(options.get("entity_ids") or "").splitlines()
-                for entity in {name.strip() for name in shown if name.strip()}:
+                for entity in watched_entities(widget.options or {}):
                     found.setdefault(entity, []).append(widget.id)
         self._watch_map[integration_id] = found
         return found

@@ -2745,6 +2745,8 @@
     "One per line. A group stands for the entities in it.": "Eine pro Zeile. Eine Gruppe steht für die Entitäten darin.",
     "Sum": "Summe",
     "Count of those on or open": "Anzahl, die an oder offen sind",
+    "Count of those at home": "Anzahl, die zu Hause sind",
+    "Count of those unavailable or unknown": "Anzahl, die nicht verfügbar oder unbekannt sind",
     "Leave empty to take the unit of the entities, when they share one.": "Leer lassen, um die Einheit der Entitäten zu nehmen, wenn sie dieselbe haben.",
     "History chart": "Verlaufsdiagramm",
     "Several entities as lines over the last hour, six hours, day or week, from Home Assistant's history.": "Mehrere Entitäten als Linien über die letzte Stunde, sechs Stunden, den Tag oder die Woche, aus dem Verlauf von Home Assistant.",

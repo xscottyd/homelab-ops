@@ -15,7 +15,7 @@ import pytest
 import respx
 
 from app.adapters import get_adapter
-from app.adapters.base import Context
+from app.adapters.base import AdapterError, Context
 from app.adapters.homeassistant import aggregate, history_points
 
 HA = "http://ha.example.com:8123"
@@ -82,6 +82,58 @@ async def test_an_entity_that_is_not_there_is_named(ctx: Context) -> None:
 
 
 @respx.mock
+async def test_unavailable_and_unknown_can_be_counted_while_numeric_aggregates_still_leave_them_out(ctx: Context) -> None:
+    rows = [state("light.kitchen", "on"), state("light.hall", "off"), state("light.gone", "unavailable"),
+            state("light.odd", "unknown"), state("sensor.a", "10", "°C"), state("sensor.b", "20", "°C"),
+            state("sensor.c", "unavailable", "°C"), state("sensor.d", "unknown", "°C")]
+    respx.get(f"{HA}/api/states").mock(return_value=httpx.Response(200, json=rows))
+    missing = await summary(ctx, entity_ids="light.kitchen\nlight.hall\nlight.gone\nlight.odd",
+                            aggregation="count_unavailable", label="Unavailable")
+    assert missing.primary == {"label": "Unavailable", "value": 2, "unit": ""}
+    assert missing.status == "warn" and {"label": "Entities", "value": "2 of 4"} in missing.secondary
+    selected = "sensor.a\nsensor.b\nsensor.c\nsensor.d"
+    for how, value in (("sum", 30.0), ("mean", 15.0), ("min", 10.0), ("max", 20.0)):
+        shown = await summary(ctx, entity_ids=selected, aggregation=how)
+        assert shown.primary["value"] == value, how
+        assert shown.status == "warn", "unavailable sensors are still left out and still warn"
+
+
+@respx.mock
+async def test_lights_on_and_people_home_are_configured_with_the_existing_summary_widget(ctx: Context) -> None:
+    rows = [state("light.kitchen", "on"), state("light.hall", "off"), state("light.gone", "unavailable"),
+            state("person.alex", "home"), state("person.sam", "not_home"), state("person.gone", "unavailable"),
+            state("light.porch", "on")]
+    respx.get(f"{HA}/api/states").mock(return_value=httpx.Response(200, json=rows))
+    lights = await summary(ctx, entity_ids="light.kitchen\nlight.hall\nlight.gone", aggregation="count_on", label="Lights on")
+    assert lights.primary == {"label": "Lights on", "value": 1, "unit": ""}
+    assert lights.status == "warn"
+    people = await summary(ctx, entity_ids="person.alex\nperson.sam\nperson.gone", aggregation="count_home", label="People home")
+    assert people.primary == {"label": "People home", "value": 1, "unit": ""}
+    assert people.status == "warn"
+    lights_at_home = await summary(ctx, entity_ids="light.kitchen\nlight.porch", aggregation="count_home")
+    assert lights_at_home.primary["value"] == 0, "a light that is on is not a person at home"
+
+
+@respx.mock
+async def test_a_group_of_lights_counts_members_that_are_on(ctx: Context) -> None:
+    rows = [state("light.a", "on"), state("light.b", "off"), state("light.c", "unavailable"),
+            state("group.lights", "on", entity_id=["light.a", "light.b", "light.c"])]
+    respx.get(f"{HA}/api/states").mock(return_value=httpx.Response(200, json=rows))
+    shown = await summary(ctx, entity_ids="group.lights", aggregation="count_on")
+    assert shown.primary["value"] == 1 and {"label": "Entities", "value": "2 of 3"} in shown.secondary
+
+
+@respx.mock
+async def test_an_empty_selection_is_refused_for_summary_and_list(ctx: Context) -> None:
+    respx.get(f"{HA}/api/states").mock(return_value=httpx.Response(200, json=PLUGS))
+    adapter = get_adapter("homeassistant")
+    for widget_kind in ("summary", "entities"):
+        with pytest.raises(AdapterError) as caught:
+            await adapter.fetch(widget_kind, CONFIG, {"entity_ids": " \n\t"}, ctx)
+        assert caught.value.code == "missing_entity", widget_kind
+
+
+@respx.mock
 async def test_mixed_units_show_none_and_words_make_no_sum(ctx: Context) -> None:
     respx.get(f"{HA}/api/states").mock(return_value=httpx.Response(200, json=PLUGS))
     mixed = await summary(ctx, entity_ids="sensor.plug_1\nsensor.indoor", aggregation="sum")
@@ -102,6 +154,8 @@ def test_aggregate_by_itself() -> None:
     assert aggregate("sum", ["1", "2", "x"]) == 3
     assert aggregate("count", ["1", "x"]) == 2
     assert aggregate("count_on", ["on", "off", "open", "closed", "unlocked"]) == 3
+    assert aggregate("count_home", ["home", "not_home", "home"]) == 2
+    assert aggregate("count_unavailable", ["unavailable", "unknown", "on"]) == 2
     assert aggregate("mean", ["x"]) is None
 
 

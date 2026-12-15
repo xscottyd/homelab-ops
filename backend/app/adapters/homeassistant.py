@@ -36,9 +36,16 @@ def entity_status(domain: str, state: str) -> str:
 
 #: What the summary card can make of several entities (#82).
 AGGREGATIONS = (("sum", "Sum"), ("mean", "Average"), ("min", "Lowest"), ("max", "Highest"), ("count", "Count"),
-                ("count_on", "Count of those on or open"))
+                ("count_on", "Count of those on or open"), ("count_home", "Count of those at home"),
+                ("count_unavailable", "Count of those unavailable or unknown"))
+#: Counts, which have no unit of the entities they count.
+COUNT_AGGREGATIONS = frozenset({"count", "count_on", "count_home", "count_unavailable"})
 #: States that count as "on" for ``count_on``: a switch or lamp that is on, a window or door sensor that is open.
 ON_STATES = {"on", "open", "opening", "unlocked"}
+#: States that count as home for ``count_home``: people and device trackers.
+HOME_STATES = {"home"}
+#: States that are not a reading at all, left out of numeric aggregates and counted by ``count_unavailable``.
+UNAVAILABLE_STATES = {"unavailable", "unknown"}
 #: The periods of the history card, and how long each reaches back.
 HISTORY_RANGES = {"1h": dt.timedelta(hours=1), "6h": dt.timedelta(hours=6), "24h": dt.timedelta(hours=24), "7d": dt.timedelta(days=7)}
 #: How many points one line of the history card draws, whatever the period.
@@ -75,6 +82,10 @@ def aggregate(how: str, states: list[str]) -> float | None:
         return float(len(states))
     if how == "count_on":
         return float(sum(1 for state in states if state in ON_STATES))
+    if how == "count_home":
+        return float(sum(1 for state in states if state in HOME_STATES))
+    if how == "count_unavailable":
+        return float(sum(1 for state in states if state in UNAVAILABLE_STATES))
     numbers = [number for state in states if (number := as_float(state)) is not None]
     if not numbers:
         return None
@@ -312,10 +323,12 @@ class HomeAssistantAdapter(Adapter):
         how = str(options.get("aggregation") or "sum")
         how = how if how in dict(AGGREGATIONS) else "sum"
         # Unavailable and unknown are left out of every calculation: a plug that dropped off is not a plug at 0 W.
-        usable = [state for entity_id in wanted if (state := every.get(entity_id)) and str(state.get("state")) not in ("unavailable", "unknown")]
-        result = aggregate(how, [str(state.get("state")) for state in usable])
+        found = [state for entity_id in wanted if (state := every.get(entity_id))]
+        usable = [state for state in found if str(state.get("state")) not in UNAVAILABLE_STATES]
+        source = found if how == "count_unavailable" else usable
+        result = aggregate(how, [str(state.get("state")) for state in source])
         units = {str((state.get("attributes") or {}).get("unit_of_measurement") or "") for state in usable}
-        unit = str(options.get("unit") or "") or (units.pop() if len(units) == 1 and how not in ("count", "count_on") else "")
+        unit = str(options.get("unit") or "") or (units.pop() if len(units) == 1 and how not in COUNT_AGGREGATIONS else "")
         places = decimals(options)
         primary: dict[str, Any] = {"label": options.get("label") or dict(AGGREGATIONS)[how], "value": None, "unit": unit}
         metrics: dict[str, float] = {}

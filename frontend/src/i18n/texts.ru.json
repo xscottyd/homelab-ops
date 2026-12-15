@@ -2745,6 +2745,8 @@
     "One per line. A group stands for the entities in it.": "По одной в строке. Группа означает входящие в неё сущности.",
     "Sum": "Сумма",
     "Count of those on or open": "Сколько включено или открыто",
+    "Count of those at home": "Сколько находятся дома",
+    "Count of those unavailable or unknown": "Сколько недоступны или неизвестны",
     "Leave empty to take the unit of the entities, when they share one.": "Оставьте пустым, чтобы взять единицу сущностей, если она у них общая.",
     "History chart": "График истории",
     "Several entities as lines over the last hour, six hours, day or week, from Home Assistant's history.": "Несколько сущностей линиями за последний час, шесть часов, день или неделю, из истории Home Assistant.",

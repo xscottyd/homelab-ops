@@ -2745,6 +2745,8 @@
     "One per line. A group stands for the entities in it.": "1行に1つ。グループはその中のエンティティとして扱われます。",
     "Sum": "合計",
     "Count of those on or open": "オンまたは開いている数",
+    "Count of those at home": "在宅している数",
+    "Count of those unavailable or unknown": "利用不可または不明の数",
     "Leave empty to take the unit of the entities, when they share one.": "空欄にすると、エンティティの単位が共通ならそれを使います。",
     "History chart": "履歴グラフ",
     "Several entities as lines over the last hour, six hours, day or week, from Home Assistant's history.": "複数のエンティティを、Home Assistant の履歴から直近1時間、6時間、1日、1週間の線で表示します。",

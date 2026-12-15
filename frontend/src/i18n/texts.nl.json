@@ -2745,6 +2745,8 @@
     "One per line. A group stands for the entities in it.": "Eén per regel. Een groep staat voor de entiteiten erin.",
     "Sum": "Som",
     "Count of those on or open": "Aantal dat aan of open is",
+    "Count of those at home": "Aantal dat thuis is",
+    "Count of those unavailable or unknown": "Aantal dat niet beschikbaar of onbekend is",
     "Leave empty to take the unit of the entities, when they share one.": "Leeg laten om de eenheid van de entiteiten te nemen, als ze dezelfde hebben.",
     "History chart": "Verloopgrafiek",
     "Several entities as lines over the last hour, six hours, day or week, from Home Assistant's history.": "Meerdere entiteiten als lijnen over het laatste uur, zes uur, de dag of de week, uit de geschiedenis van Home Assistant.",
