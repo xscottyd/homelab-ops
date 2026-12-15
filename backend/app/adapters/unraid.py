@@ -10,6 +10,16 @@ the ones that never needed that part (issue #3 is a candidate). Each part is
 now its own request, the cards ask only for what they show, and a part that
 fails leaves a question mark where it belonged instead of taking the rest
 along.
+
+**VM schema compatibility.** Unraid 7.3's schema exposes
+``vms { domains { id name state } }``, while 7.2 exposes
+``vms { domain { name state } }``. The adapter asks with the approved 7.3
+query first. Only when GraphQL rejects it as a schema/validation error naming
+``domains`` as an unknown field does it fall back once to the legacy 7.2
+query; the shape that answered is remembered in the integration cache so later
+refreshes do not retry the wrong query. Any other GraphQL error still surfaces
+as ``AdapterError`` (code ``graphql_error``) with the upstream message rather
+than as an empty VM list.
 """
 
 from __future__ import annotations
@@ -32,14 +42,58 @@ from .base import (
     worst,
 )
 
+#: Which VM query shape answered last, remembered per integration in ``ctx.cache``.
+VMS_SHAPE_KEY = "unraid:vms_shape"
+
+#: Unraid 7.3 exposes ``domains`` (with stable ids); 7.2 exposes ``domain``.
+VMS_QUERIES = {
+    "domains": "{ vms { domains { id name state } } }",
+    "domain": "{ vms { domain { name state } } }",
+}
+
 #: One query per top-level part, so that one refusal cannot null the others.
 PARTS = {
     "info": "{ info { os { uptime } cpu { brand } } }",
     "metrics": "{ metrics { cpu { percentTotal } memory { percentTotal used total } } }",
     "array": "{ array { state capacity { kilobytes { used total free } } parities { name status temp } disks { name status temp fsSize fsUsed } } }",
     "docker": "{ docker { containers { names state } } }",
-    "vms": "{ vms { domain { name state } } }",
+    "vms": VMS_QUERIES["domains"],
 }
+
+#: Wording GraphQL servers use when a field is absent from the schema.
+_SCHEMA_ERROR_MARKERS = (
+    "cannot query field",
+    "unknown field",
+    "undefined field",
+    "does not exist",
+    "not defined",
+    "no field",
+    "validation",
+)
+
+
+def is_unknown_domains_field(errors: Any) -> bool:
+    """Whether GraphQL rejected the 7.3 ``domains`` field as unknown (a 7.2 schema).
+
+    Only a schema/validation error naming ``domains`` may trigger the legacy
+    fallback. Permission refusals and switched-off services must surface as-is.
+    """
+    if not isinstance(errors, list):
+        return False
+    for error in errors:
+        if not isinstance(error, dict):
+            continue
+        message = str(error.get("message") or "")
+        lowered = message.lower()
+        extensions = error.get("extensions")
+        code = str(extensions.get("code") or "").upper() if isinstance(extensions, dict) else ""
+        looks_like_schema = code in {"GRAPHQL_VALIDATION_FAILED", "VALIDATION_FAILED"} or any(
+            marker in lowered for marker in _SCHEMA_ERROR_MARKERS
+        )
+        if "domains" in lowered and looks_like_schema:
+            return True
+    return False
+
 
 #: What each card reads; the first part is the one it cannot do without.
 NEEDS = {
@@ -67,25 +121,57 @@ class UnraidAdapter(Adapter):
         WidgetType(kind="guests", label="Containers and VMs", description="Running and stopped containers and VMs.", renderer="value", default_size=(2, 2), min_size=(1, 1), refresh_seconds=30, metrics=("running",)),
     )
 
+    async def _graphql(self, config: dict[str, Any], ctx: Context, query: str) -> dict[str, Any]:
+        response = await ctx.request(
+            "POST", f"{base_url(config)}/graphql", json_body={"query": query},
+            headers={"x-api-key": str(config.get("api_key") or ""), "Content-Type": "application/json"},
+            verify=not config.get("insecure", True),
+        )
+        if response.status_code >= 400:
+            raise AdapterError(f"Unraid answered with HTTP {response.status_code}.", code="http_error")
+        return response.json()
+
+    @staticmethod
+    def _refusal(part: str, errors: Any) -> AdapterError:
+        first = errors[0] if isinstance(errors, list) and errors else {}
+        message = first.get("message") if isinstance(first, dict) else None
+        return AdapterError(
+            f"Unraid refused the {part} part: {message or 'no data'}", code="graphql_error",
+            hint="The API key may lack read permission for it, or the service behind it is switched off.",
+        )
+
+    async def _vms_part(self, config: dict[str, Any], ctx: Context) -> Any:
+        """Read VMs with the 7.3 query, falling back once to 7.2 on schema drift."""
+        preferred = ctx.cache.get(VMS_SHAPE_KEY)
+        shapes = ("domain", "domains") if preferred == "domain" else ("domains", "domain")
+        first_error: AdapterError | None = None
+        for shape in shapes:
+            payload = await self._graphql(config, ctx, VMS_QUERIES[shape])
+            value = (payload.get("data") or {}).get("vms")
+            if value is not None:
+                ctx.cache[VMS_SHAPE_KEY] = shape
+                return value
+            errors = payload.get("errors")
+            error = self._refusal("vms", errors)
+            if shape == "domains" and is_unknown_domains_field(errors):
+                first_error = error
+                continue
+            raise error
+        raise first_error or self._refusal("vms", None)
+
     async def _part(self, config: dict[str, Any], ctx: Context, part: str, cache: float) -> Any:
         """One part of the answer, or the AdapterError that explains why not."""
         key = f"unraid:{part}"
         hit = ctx.cache.get(key)
         if cache and hit and hit[0] > time.monotonic():
             return hit[1]
-        response = await ctx.request(
-            "POST", f"{base_url(config)}/graphql", json_body={"query": PARTS[part]},
-            headers={"x-api-key": str(config.get("api_key") or ""), "Content-Type": "application/json"},
-            verify=not config.get("insecure", True),
-        )
-        if response.status_code >= 400:
-            raise AdapterError(f"Unraid answered with HTTP {response.status_code}.", code="http_error")
-        payload = response.json()
-        value = (payload.get("data") or {}).get(part)
-        if value is None:
-            errors = payload.get("errors") or [{}]
-            raise AdapterError(f"Unraid refused the {part} part: {errors[0].get('message') or 'no data'}", code="graphql_error",
-                               hint="The API key may lack read permission for it, or the service behind it is switched off.")
+        if part == "vms":
+            value = await self._vms_part(config, ctx)
+        else:
+            payload = await self._graphql(config, ctx, PARTS[part])
+            value = (payload.get("data") or {}).get(part)
+            if value is None:
+                raise self._refusal(part, payload.get("errors"))
         ctx.cache[key] = (time.monotonic() + cache, value)
         return value
 
@@ -161,7 +247,10 @@ class UnraidAdapter(Adapter):
             # A switched-off VM service is an ordinary Unraid, not a broken card.
             vm_text = "?"
         else:
-            domains = vms.get("domain") or []
+            domains = vms.get("domains")
+            if domains is None:
+                domains = vms.get("domain")
+            domains = domains if isinstance(domains, list) else []
             vm_text = f"{sum(1 for v in domains if str(v.get('state', '')).upper() == 'RUNNING')} / {len(domains)}"
         return WidgetData(
             primary={"label": "Containers running", "value": running_c, "unit": f"/ {len(containers)}"},

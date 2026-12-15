@@ -1,0 +1,48 @@
+{
+  "info": {
+    "data": {
+      "info": {
+        "os": {"uptime": "2026-09-01T08:00:00.000Z"},
+        "cpu": {"brand": "Example CPU"}
+      }
+    }
+  },
+  "metrics": {
+    "data": {
+      "metrics": {
+        "cpu": {"percentTotal": 12.34},
+        "memory": {"percentTotal": 41.0, "used": "1", "total": "2"}
+      }
+    }
+  },
+  "array": {
+    "data": {
+      "array": {
+        "state": "STARTED",
+        "capacity": {"kilobytes": {"used": "750", "total": "1000", "free": "250"}},
+        "parities": [{"name": "parity", "status": "DISK_OK", "temp": 31}],
+        "disks": [{"name": "disk1", "status": "DISK_OK", "temp": 35, "fsSize": 1000, "fsUsed": 880}]
+      }
+    }
+  },
+  "docker": {
+    "data": {
+      "docker": {
+        "containers": [
+          {"names": ["/example-running"], "state": "RUNNING"},
+          {"names": ["/example-stopped"], "state": "EXITED"}
+        ]
+      }
+    }
+  },
+  "vms": {
+    "data": {
+      "vms": {
+        "domain": [
+          {"name": "Hermes", "state": "RUNNING"},
+          {"name": "Cosmos", "state": "SHUTOFF"}
+        ]
+      }
+    }
+  }
+}
