@@ -20,7 +20,12 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from tests.conftest import CSRF, setup_admin
+from .conftest import ADMIN, CSRF, setup_admin
+
+
+def _step_up(client: TestClient) -> None:
+    answer = client.post("/api/v1/auth/step-up", json={"password": ADMIN["password"]}, headers=CSRF)
+    assert answer.status_code == 200, answer.text
 
 
 def _board(client: TestClient, name: str = "Wall") -> dict:
@@ -57,7 +62,12 @@ def test_an_action_the_card_offered_still_runs(client: TestClient) -> None:
     setup_admin(client)
     widget = _docker_card(client)
     action_id, params = _offered_action(client, widget["id"])
-    answer = client.post(f"/api/v1/widgets/{widget['id']}/actions/{action_id}", json={"params": params}, headers=CSRF)
+    _step_up(client)
+    answer = client.post(
+        f"/api/v1/widgets/{widget['id']}/actions/{action_id}",
+        json={"params": params},
+        headers={**CSRF, "Idempotency-Key": "scope-offered"},
+    )
     assert answer.status_code == 200, answer.text
 
 
@@ -89,12 +99,14 @@ def test_a_container_id_cannot_walk_out_of_its_path(client: TestClient) -> None:
     setup_admin(client)
     widget = _docker_card(client)
     action_id, _ = _offered_action(client, widget["id"])
+    _step_up(client)
     answer = client.post(
         f"/api/v1/widgets/{widget['id']}/actions/{action_id}",
-        json={"params": {"id": "../volumes/prune?x="}}, headers=CSRF,
+        json={"params": {"id": "../volumes/prune?x="}},
+        headers={**CSRF, "Idempotency-Key": "scope-traversal"},
     )
     assert answer.status_code == 400, answer.text
-    assert answer.json()["detail"]["code"] == "no_such_action"
+    assert answer.json()["detail"]["code"] == "target_not_bound"
 
 
 def test_an_action_that_was_never_offered_is_refused(client: TestClient) -> None:
@@ -111,9 +123,14 @@ def test_a_card_that_has_never_been_read_offers_nothing(client: TestClient) -> N
     """No live data, no actions. A card is not a way in before it has run once."""
     setup_admin(client)
     widget = _docker_card(client)
-    answer = client.post(f"/api/v1/widgets/{widget['id']}/actions/start", json={"params": {"id": "abc"}}, headers=CSRF)
+    _step_up(client)
+    answer = client.post(
+        f"/api/v1/widgets/{widget['id']}/actions/start",
+        json={"params": {"id": "abc"}},
+        headers={**CSRF, "Idempotency-Key": "scope-never-read"},
+    )
     assert answer.status_code == 400, answer.text
-    assert answer.json()["detail"]["code"] == "no_such_action"
+    assert answer.json()["detail"]["code"] == "target_not_bound"
 
 
 def test_the_adapters_refuse_a_name_that_is_not_a_single_path_segment() -> None:

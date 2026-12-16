@@ -36,12 +36,13 @@ from ..deps import (
     NotReadOnly,
     OptionalUser,
     board_for_viewer_id,
+    browser_session,
     error,
     kiosk_from_request,
     optional_user,
     require_board_id,
 )
-from ..models import HealthCheck, Integration, Page, Role, User, Widget
+from ..models import ActionJob, HealthCheck, Integration, Page, Role, User, Widget
 from ..schemas import (
     ActionBody,
     HealthBody,
@@ -52,7 +53,17 @@ from ..schemas import (
     WidgetPatch,
     WidgetPreview,
 )
-from ..services import app_keys, chronicle, favicons, grid, history, holders, impact
+from ..services import (
+    action_jobs,
+    action_security,
+    app_keys,
+    chronicle,
+    favicons,
+    grid,
+    history,
+    holders,
+    impact,
+)
 from ..services import health as health_service
 from ..services.boards import (
     GROUP_KINDS,
@@ -610,6 +621,50 @@ def widget_data(widget_id: int, request: Request, user: OptionalUser, db: DbSess
     return data.model_dump() if data else {}
 
 
+def _control_kind(db: DbSession, widget: Widget) -> str:
+    """The integration kind whose control policy applies to this card.
+
+    The adapter of the card's kind is the usual answer (``docker.containers``
+    -> ``docker``); the connection's kind is looked at too, so a custom card on
+    a denied connection cannot slip past the deny set.
+    """
+    try:
+        adapter_kind = split_widget_kind(widget.kind)[0].kind
+    except KeyError:
+        adapter_kind = ""
+    integration = db.get(Integration, widget.integration_id) if widget.integration_id else None
+    integration_kind = integration.kind if integration is not None else ""
+    for kind in (adapter_kind, integration_kind):
+        if kind and (action_security.is_denied_kind(kind) or action_security.is_controlled_kind(kind)):
+            return kind
+    return adapter_kind or integration_kind
+
+
+def _replay_job(job: ActionJob) -> dict:
+    """The answer to a repeated idempotency key: the stored job, no second run."""
+    if job.state == "failed":
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail={
+                "code": job.error_code or "action_failed",
+                "message": job.message,
+                "job": action_jobs.job_public(job),
+            },
+        )
+    return {"ok": job.state == "succeeded", "message": job.message, "job": action_jobs.job_public(job)}
+
+
+def _failed_job(job: ActionJob) -> HTTPException:
+    return HTTPException(
+        status.HTTP_400_BAD_REQUEST,
+        detail={
+            "code": job.error_code or "action_failed",
+            "message": job.message,
+            "job": action_jobs.job_public(job),
+        },
+    )
+
+
 @router.post("/widgets/{widget_id}/actions/{action_id}/impact", summary="What a widget action would hit")
 async def action_impact(widget_id: int, action_id: str, body: ActionBody, request: Request, user: OptionalUser, db: DbSession) -> dict:
     """Streams that would end, downloads that would stop: shown before the press. Same right as pressing."""
@@ -627,8 +682,75 @@ async def action_impact(widget_id: int, action_id: str, body: ActionBody, reques
 
 @router.post("/widgets/{widget_id}/actions/{action_id}", summary="Run a widget action")
 async def run_action(widget_id: int, action_id: str, body: ActionBody, request: Request, user: OptionalUser, db: DbSession) -> dict:
-    """Needs the act permission on the board, or a kiosk token that allows actions. Every call is logged."""
+    """Needs the act permission on the board, or a kiosk token that allows actions. Every call is logged.
+
+    Registered control actions (``services.action_security``) additionally need
+    a real browser session, a fresh five-minute step-up, an ``Idempotency-Key``
+    and a target the card last offered; they are recorded as durable action
+    jobs before the adapter is reached. Ordinary integration actions keep the
+    old contract and response shape.
+    """
     widget, page = _widget(db, widget_id)
+    kind = _control_kind(db, widget)
+    registered = action_security.policy_for(kind, action_id)
+    if action_security.is_denied_kind(kind) or (registered is None and action_security.is_controlled_kind(kind)):
+        raise error("no_such_action", "This card is not offering that action.")
+    if registered is not None:
+        auth_kind = getattr(request.state, "auth_kind", "")
+        session = browser_session(request, db)
+        permission = None
+        if auth_kind == "session" and session is not None and session.kind == "password" and user is not None:
+            _board, permission = board_for_viewer_id(db, page.board_id, user, None)
+        params = dict(body.params or {})
+        try:
+            registered = action_security.check_action_policy(
+                kind=kind,
+                action_id=action_id,
+                auth_kind=auth_kind,
+                session=session,
+                permission=permission,
+                idempotency_key=request.headers.get(action_security.IDEMPOTENCY_HEADER),
+                params=params,
+                offered=collector._offered(live.get(widget_id)),
+            )
+            key = action_security.clean_idempotency_key(request.headers.get(action_security.IDEMPOTENCY_HEADER))
+        except action_security.ActionPolicyRefused as refused:
+            raise error(refused.code, refused.message, refused.status_code) from refused
+        if registered is None or user is None:
+            # check_action_policy only returns an entry for a permitted browser session.
+            raise error("control_needs_session", "Control actions need a signed-in browser session.", status.HTTP_403_FORBIDDEN)
+        actor = user.username
+        if body.via == "assistant":
+            actor = f"{actor} (via assistant)"
+        try:
+            job, created = action_jobs.create_job(
+                db,
+                user_id=user.id,
+                actor=actor,
+                integration_id=widget.integration_id,
+                action=action_id,
+                target=params,
+                risk=registered.risk,
+                idempotency_key=key,
+            )
+        except ValueError as failure:
+            raise error("idempotency_key_required", str(failure)) from failure
+        if not created:
+            return _replay_job(job)
+        action_jobs.mark_running(db, job)
+        try:
+            message = await collector.run_action(widget_id, action_id, params, actor=actor, user_id=user.id)
+        except AdapterError as failure:
+            action_jobs.mark_failed(db, job, message=failure.message, error_code=failure.code or "action_failed")
+            emit("action_failed", f"{action_id} on {widget.title} failed", failure.message, level="warn",
+                 user_ids=[user.id], integration_id=widget.integration_id)
+            logger.warning("Action %r on %r failed for %s: %s", action_id, widget.title, actor, failure.message)
+            raise _failed_job(job) from failure
+        action_jobs.mark_succeeded(db, job, message=message)
+        logger.info("Action %r ran on %r by %s: %s", action_id, widget.title, actor, message)
+        emit("action_done", f"{action_id} on {widget.title}", message,
+             user_ids=[user.id], integration_id=widget.integration_id)
+        return {"ok": True, "message": message, "job": action_jobs.job_public(job)}
     kiosk = kiosk_from_request(request, db)
     board, permission = board_for_viewer_id(db, page.board_id, user, kiosk)
     if permission not in ("act", "owner"):
@@ -652,6 +774,28 @@ async def run_action(widget_id: int, action_id: str, body: ActionBody, request: 
     emit("action_done", f"{action_id} on {widget.title}", message,
          user_ids=[user.id] if user else None, integration_id=widget.integration_id)
     return {"ok": True, "message": message}
+
+
+@router.get("/action-jobs", summary="List my recent action jobs")
+def list_action_jobs(user: CurrentUser, db: DbSession, limit: int = 50) -> dict:
+    """The caller's own jobs, newest first, at most fifty."""
+    bounded = max(1, min(50, limit))
+    rows = list(db.scalars(
+        select(ActionJob)
+        .where(ActionJob.user_id == user.id)
+        .order_by(ActionJob.created_at.desc(), ActionJob.id.desc())
+        .limit(bounded)
+    ))
+    return {"jobs": [action_jobs.job_public(row) for row in rows]}
+
+
+@router.get("/action-jobs/{job_id}", summary="Read one of my action jobs")
+def get_action_job(job_id: int, user: CurrentUser, db: DbSession) -> dict:
+    """A job for its owner, or for an administrator; 404 for anybody else."""
+    job = db.get(ActionJob, job_id)
+    if job is None or (job.user_id != user.id and user.role != Role.admin.value):
+        raise error("not_found", "There is no such action job.", status.HTTP_404_NOT_FOUND)
+    return action_jobs.job_public(job)
 
 
 # -- images of a widget's service ----------------------------------------------

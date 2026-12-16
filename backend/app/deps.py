@@ -87,7 +87,26 @@ def _user_from_cookie(request: Request, db: DbSessionType) -> User | None:
     _touch_session(db, session)
     request.state.auth_kind = "home" if session.kind == "home" else "session"
     request.state.session_kind = session.kind
+    #: The row behind a browser cookie, for callers that need its step-up stamp
+    #: (``services.action_security``). Never set for API tokens or kiosk calls.
+    request.state.session_id = session.id
     return user
+
+
+def browser_session(request: Request, db: DbSessionType) -> Session | None:
+    """The session row behind a signed-in browser cookie, or None.
+
+    API tokens, kiosk displays and requests with no cookie have no session row
+    here. A home-network passwordless session has one but its ``kind`` is
+    ``"home"``; the action policy refuses it separately.
+    """
+    session_id = getattr(request.state, "session_id", None)
+    if session_id is None:
+        return None
+    session = db.get(Session, session_id)
+    if session is None or session.revoked:
+        return None
+    return session
 
 
 def bearer_token(request: Request) -> str:

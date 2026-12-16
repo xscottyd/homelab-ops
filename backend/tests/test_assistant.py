@@ -27,7 +27,7 @@ from app.services.assistant import chat, providers
 from app.services.collector import collector
 from app.services.state import live
 
-from .conftest import CSRF, create_user, login, setup_admin
+from .conftest import ADMIN, CSRF, create_user, login, setup_admin
 
 
 def _board(client: TestClient, name: str = "Lab") -> dict:
@@ -332,7 +332,13 @@ def test_the_impact_is_there_for_the_ordinary_button_too_and_a_press_from_the_ch
     refused = client.post(f"/api/v1/widgets/{docker['id']}/actions/remove/impact", json={"params": {"id": "c1"}}, headers=CSRF)
     assert refused.status_code == 400
 
-    pressed = client.post(f"/api/v1/widgets/{docker['id']}/actions/restart", json={"params": {"id": "c1"}, "via": "assistant"}, headers=CSRF)
+    stepped = client.post("/api/v1/auth/step-up", json={"password": ADMIN["password"]}, headers=CSRF)
+    assert stepped.status_code == 200, stepped.text
+    pressed = client.post(
+        f"/api/v1/widgets/{docker['id']}/actions/restart",
+        json={"params": {"id": "c1"}, "via": "assistant"},
+        headers={**CSRF, "Idempotency-Key": "assistant-press"},
+    )
     assert pressed.status_code == 200, pressed.text
     with db_session() as db:
         assert db.scalar(select(ActionLog.actor)) == "admin (via assistant)"
