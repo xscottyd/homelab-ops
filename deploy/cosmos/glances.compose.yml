@@ -1,0 +1,90 @@
+# Glances host metrics for the Cosmos Ubuntu guest (the remote Docker host).
+#
+# Run on the Cosmos host from the repository root:
+#
+#   docker compose --env-file <env-file-path> \
+#     -f deploy/cosmos/glances.compose.yml up -d
+#
+# The env file (<env-file-path>) is created by the operator, is not stored in
+# this repository, and must provide:
+#
+#   GLANCES_USER           API user name (no default here on purpose)
+#   GLANCES_PASSWORD       strong API password (no default here on purpose)
+#   GLANCES_BIND_ADDR      Cosmos host address on the private LAN
+#
+# The API is authenticated because Glances exposes host process, file system
+# and sensor detail over plain HTTP. This port is for the dashboard LXC only:
+# never publish it through Nginx Proxy Manager, the Cosmos reverse proxy or the
+# Internet. A reverse proxy would widen the source range and terminate the
+# connection in front of the only control (the host firewall + Basic auth).
+#
+# Binding to GLANCES_BIND_ADDR keeps the port off other interfaces, but Compose
+# itself cannot restrict source IP addresses. The Cosmos host firewall must
+# allow tcp/61208 only from <dashboard-lxc-ip> (see docs/setup/cosmos.md).
+#
+# No privileged mode and no Docker socket: system metrics do not need either.
+name: homelab-ops-glances
+
+services:
+  glances:
+    # Glances 4.x: the dashboard adapter speaks /api/4. Verify the exact tag
+    # on Docker Hub before a live deploy; the "-full" image includes the
+    # sensor dependencies.
+    image: nicolargo/glances:4.5.10-full
+    container_name: homelab-ops-glances
+    restart: unless-stopped
+    ports:
+      # Only the API port, only on the Cosmos host address. Never 0.0.0.0 and
+      # never mapped through a reverse proxy.
+      - "${GLANCES_BIND_ADDR:?GLANCES_BIND_ADDR is required (Cosmos host address)}:61208:61208"
+    environment:
+      - GLANCES_USER=${GLANCES_USER:?GLANCES_USER is required (set it in <env-file-path>)}
+      - GLANCES_PASSWORD=${GLANCES_PASSWORD:?GLANCES_PASSWORD is required (set it in <env-file-path>)}
+    # Glances 4 expects the server password as a salted hash in
+    # <user>.pwd under ~/.config/glances; --password alone prompts on a TTY.
+    # Generate that hash from the env-file secret at container start so the
+    # plaintext is never baked into an image or a committed config, then exec
+    # Glances in API-only mode. The hash lives on a tmpfs and disappears with
+    # the container.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        export HOME=/run/glances
+        mkdir -p "$HOME/.config/glances"
+        python3 - <<'PY'
+        import os
+        from glances.password import GlancesPassword
+        user = os.environ["GLANCES_USER"]
+        password = os.environ["GLANCES_PASSWORD"]
+        gp = GlancesPassword(username=user)
+        gp.save_password(gp.hash_password(gp.get_hash(password)))
+        PY
+        exec glances -w --disable-webui --disable-check-update \
+          --bind 0.0.0.0 --port 61208 \
+          -u "$GLANCES_USER" --password
+    volumes:
+      # Read-only host views Glances needs for CPU, memory, load, file system
+      # and sensor readings. The Docker socket is deliberately absent.
+      - /proc:/proc:ro
+      - /sys:/sys:ro
+      - /etc/os-release:/etc/os-release:ro
+    tmpfs:
+      - /run/glances
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # Authenticated /api/4/system: a 401 or a dead API makes the container
+      # unhealthy instead of falsely reporting "up".
+      test:
+        - CMD-SHELL
+        - >-
+          python3 -c "import base64,os,urllib.request;
+          a=base64.b64encode((os.environ['GLANCES_USER']+':'+os.environ['GLANCES_PASSWORD']).encode()).decode();
+          r=urllib.request.Request('http://127.0.0.1:61208/api/4/system',headers={'Authorization':'Basic '+a});
+          urllib.request.urlopen(r,timeout=3)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

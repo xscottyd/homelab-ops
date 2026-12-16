@@ -1,0 +1,116 @@
+# Read-only Docker socket proxy for the Cosmos Ubuntu guest.
+#
+# Run on the Cosmos host from the repository root:
+#
+#   docker compose --env-file <env-file-path> \
+#     -f deploy/cosmos/socket-proxy.compose.yml up -d
+#
+# The env file (<env-file-path>) is created by the operator, is not stored in
+# this repository, and must provide:
+#
+#   SOCKET_PROXY_BIND_ADDR   Cosmos host address on the private LAN
+#
+# SECURITY: a Docker socket is root-equivalent on the host even when mounted
+# read-only; the proxy narrows the HTTP API surface, not the underlying trust.
+# This file runs the READ-ONLY profile by default:
+#
+#   CONTAINERS=1 INFO=1 IMAGES=1 VERSION=1 PING=1 POST=0
+#
+# with EXEC/VOLUMES/NETWORKS/BUILD/COMMIT/SYSTEM/AUTH/SECRETS/SWARM/TASKS/
+# NODES/SERVICES explicitly disabled. Every flag is written out so image
+# defaults cannot silently enable a route.
+#
+# The port is published only on SOCKET_PROXY_BIND_ADDR and must be reachable
+# only from <dashboard-lxc-ip>: Compose cannot restrict source IPs, so the
+# Cosmos host firewall enforces that allowlist (see docs/setup/cosmos.md).
+# Never publish this port through Nginx Proxy Manager, the Cosmos reverse
+# proxy or the Internet.
+#
+# The write-enabled update profile at the bottom is COMMENTED OUT. It is a
+# separate, deliberate deployment that requires a Scott-approved change and a
+# separate firewall/port decision; it is not enabled by default.
+name: homelab-ops-socket-proxy
+
+services:
+  socket-proxy:
+    # Widely used Tecnativa image, major-version tag. Verify the exact tag and
+    # digest on Docker Hub before a live deploy and pin the digest if desired.
+    image: tecnativa/docker-socket-proxy:0.1
+    container_name: homelab-ops-socket-proxy
+    restart: unless-stopped
+    ports:
+      # Only on the Cosmos host's private interface, never 0.0.0.0, never
+      # through a reverse proxy.
+      - "${SOCKET_PROXY_BIND_ADDR:?SOCKET_PROXY_BIND_ADDR is required (Cosmos host address)}:2375:2375"
+    environment:
+      # Read-only profile.
+      - CONTAINERS=1
+      - INFO=1
+      - IMAGES=1
+      - VERSION=1
+      - PING=1
+      # No mutating requests at all.
+      - POST=0
+      # Explicitly disabled so defaults cannot surprise.
+      - EXEC=0
+      - VOLUMES=0
+      - NETWORKS=0
+      - BUILD=0
+      - COMMIT=0
+      - SYSTEM=0
+      - AUTH=0
+      - SECRETS=0
+      - SWARM=0
+      - TASKS=0
+      - NODES=0
+      - SERVICES=0
+    volumes:
+      # Read-only mount is still root-equivalent on the Docker host.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    security_opt:
+      - no-new-privileges:true
+
+# ---------------------------------------------------------------------------
+# WRITE-ENABLED UPDATE PROFILE — DISABLED BY DEFAULT, DO NOT UNCOMMENT
+# WITHOUT A SCOTT-APPROVED CHANGE.
+#
+# A Docker socket is root-equivalent on Cosmos. This profile allows POST so
+# the guarded update workflow can create/recreate one container, but keeps
+# EXEC, VOLUMES, NETWORKS, BUILD and SYSTEM disabled. It listens on a
+# different published port (2376) with its own bind-address variable
+# (SOCKET_PROXY_WRITE_BIND_ADDR, also firewall-restricted to
+# <dashboard-lxc-ip>) so the read-only proxy stays untouched. Treat it as a
+# separate deliberate deployment: separate env file/firewall rule, enabled
+# only for an approved update window, rolled back afterwards.
+#
+# services:
+#   socket-proxy-write:
+#     image: tecnativa/docker-socket-proxy:0.1
+#     container_name: homelab-ops-socket-proxy-write
+#     restart: unless-stopped
+#     ports:
+#       - "${SOCKET_PROXY_WRITE_BIND_ADDR:?SOCKET_PROXY_WRITE_BIND_ADDR is required}:2376:2375"
+#     environment:
+#       - CONTAINERS=1
+#       - POST=1
+#       - INFO=1
+#       - IMAGES=1
+#       - VERSION=1
+#       - PING=1
+#       - EXEC=0
+#       - VOLUMES=0
+#       - NETWORKS=0
+#       - BUILD=0
+#       - COMMIT=0
+#       - SYSTEM=0
+#       - AUTH=0
+#       - SECRETS=0
+#       - SWARM=0
+#       - TASKS=0
+#       - NODES=0
+#       - SERVICES=0
+#     volumes:
+#       - /var/run/docker.sock:/var/run/docker.sock:ro
+#     security_opt:
+#       - no-new-privileges:true
+# ---------------------------------------------------------------------------
