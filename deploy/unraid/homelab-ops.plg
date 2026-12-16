@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "homelab-ops">
 <!ENTITY author "xscottyd">
-<!ENTITY version "2026.12.16.6">
+<!ENTITY version "2026.12.16.7">
 <!ENTITY launch "Settings/homelab-ops">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/xscottyd/homelab-ops/feat/homelab-ops/deploy/unraid/homelab-ops.plg">
 <!ENTITY project "https://github.com/xscottyd/homelab-ops">
@@ -10,6 +10,9 @@
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="tower" min="6.12.0" pluginURL="&pluginURL;" project="&project;" readme="&readme;">
 <CHANGES>
+### 2026.12.16.7
+- Unraid's `nginx.conf` http block carries `satisfy any; allow 127.0.0.1; deny all; auth_request /auth-request.php;`, so with `auth_request off;` the inherited `deny all;` rejected every client with 403 `access forbidden by rule`. The `/open-files.php` location now adds `allow all;` and the PHP token check is the gate.
+
 ### 2026.12.16.6
 - Removed `limit_except GET { deny all; }` from the nginx location: on Unraid's nginx it rejected even GET with `access forbidden by rule` (403). The PHP endpoint already refuses non-GET requests with `405 method`.
 
@@ -611,6 +614,7 @@ server {
 
     location = /open-files.php {
         auth_request off;
+        allow all;
         proxy_pass http://127.0.0.1:8099/open-files.php;
         proxy_set_header Host \$host;
         proxy_http_version 1.1;
@@ -756,7 +760,7 @@ case "${1:-}" in
         ;;
 esac
 ]]></INLINE>
-<SHA256>e714a3ddc97cf32a4e76f360ece2b5c4d21bcfd4be52e594b185a899479c32f5</SHA256>
+<SHA256>40b9a0091bd7029d00c90be9ff858e96c36ad3afec6287790dc53bcc3d55d5f7</SHA256>
 </FILE>
 <FILE Run="/bin/bash">
 <INLINE><![CDATA[#!/bin/bash
@@ -935,6 +939,7 @@ server {
 
     location = /open-files.php {
         auth_request off;
+        allow all;
         proxy_pass http://127.0.0.1:8099/open-files.php;
         proxy_set_header Host \$host;
         proxy_http_version 1.1;
