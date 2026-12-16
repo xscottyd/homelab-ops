@@ -94,7 +94,9 @@ The public endpoint is nginx HTTPS on port `8443` (configurable through
 and the plugin adds `include /etc/nginx/conf.d/homelab-ops.conf;` to
 `/etc/nginx/nginx.conf` right after its existing `servers.conf` include (Unraid's
 nginx does not glob `conf.d/*.conf`; the line is added once and removed on
-plugin uninstall). It
+plugin uninstall). The `/open-files.php` location sets `auth_request off;`
+because Unraid's nginx applies its webGUI login `auth_request` check more
+broadly; the endpoint authenticates itself with the token header instead. It
 uses the certificate/key discovered from Unraid's live webGUI nginx config
 (`/etc/nginx/conf.d/*.conf`, such as `webgui.conf`, or `/etc/nginx/nginx.conf`;
 a bundled certificate with its private key uses the same path for both). When
