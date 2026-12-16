@@ -94,7 +94,9 @@ async def test_a_stopped_container_says_so_and_offers_to_start(ctx: Context) -> 
     for gone in ("Memory", "Memory used", "Network in", "Disk read", "Processes"):
         assert gone not in _labels(data), gone
     assert _value(data, "State") == "exited"
-    assert [action.id for action in data.actions] == ["start"]
+    # A stopped container offers to start and to update to a newer image of the
+    # same reference; nothing else.
+    assert [action.id for action in data.actions] == ["start", "update"]
 
 
 @respx.mock
