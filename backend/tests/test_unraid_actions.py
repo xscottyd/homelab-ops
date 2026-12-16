@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -32,7 +31,17 @@ from .conftest import ADMIN, CSRF, create_user, login, setup_admin
 URL = "https://tower.example.com"
 CONFIG = {"url": URL, "api_key": "key"}
 FIXTURES = Path(__file__).parent / "fixtures" / "unraid"
-FRESH = SimpleNamespace(kind="password", step_up_at=datetime.now(UTC), revoked=False)
+class _FreshSession:
+    """A session whose step-up is fresh *now*, however long the suite has run."""
+    kind = "password"
+    revoked = False
+
+    @property
+    def step_up_at(self) -> datetime:
+        return datetime.now(UTC)
+
+
+FRESH = _FreshSession()
 
 #: The exact fixed mutation and fixture key for each allowed control. The
 #: target travels only as ``$id``, never in the query text.

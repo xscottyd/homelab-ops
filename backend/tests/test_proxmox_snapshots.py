@@ -6,7 +6,6 @@ import json
 import re
 from dataclasses import FrozenInstanceError
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from urllib.parse import parse_qs, unquote
 
 import httpx
@@ -35,7 +34,22 @@ CONFIG = {
     "token_secret": "synthetic-secret",
 }
 UPID = "UPID:pve:0000ABCD:00000001:00000001:snapshot:101:root@pam:"
-FRESH = SimpleNamespace(kind="password", step_up_at=datetime.now(UTC), revoked=False)
+class _FreshSession:
+    """A session whose step-up is fresh *now*, however long collection has taken.
+
+    ⚠️ A fixed timestamp set at import goes stale in a long suite run (this file
+    was collected minutes before it ran), and the policy then refused with
+    ``step_up_required`` instead of exercising the target check.
+    """
+    kind = "password"
+    revoked = False
+
+    @property
+    def step_up_at(self) -> datetime:
+        return datetime.now(UTC)
+
+
+FRESH = _FreshSession()
 POST_PATTERN = rf"{re.escape(URL)}/api2/json/nodes/[A-Za-z0-9_.-]+/(?:qemu|lxc)/[0-9]+/snapshot"
 STATUS_PATTERN = rf"{re.escape(URL)}/api2/json/nodes/[A-Za-z0-9_.-]+/tasks/.+/status"
 CLUSTER_VM_PATTERN = rf"{re.escape(URL)}/api2/json/cluster/resources.*"
