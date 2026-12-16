@@ -34,9 +34,9 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # curl for the healthcheck, gosu to drop root at start, iputils-ping for the
-# ping reachability check, openssh-client for the restricted open-files helper.
+# ping reachability check.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl gosu iputils-ping openssh-client \
+    && apt-get install -y --no-install-recommends curl gosu iputils-ping \
     && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt ./

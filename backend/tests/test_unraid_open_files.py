@@ -1,43 +1,25 @@
 """Open-files helper and parser contract for Unraid (Wave 3A / A3 part 1).
 
-Everything here is synthetic: the host helper is imported by path and its
-``/proc`` reader is exercised against temporary fixture trees, never a live
-host. The parser tests prove malformed or missing data is an actionable
-``AdapterError`` rather than a healthy empty list.
+Everything here is synthetic: responses and HTTP results are built in
+tests, never read from a live host. The parser tests prove malformed or
+missing data is an actionable ``AdapterError`` rather than a healthy empty
+list.
 """
 
 from __future__ import annotations
 
-import asyncio
-import importlib.util
 import inspect
 import json
 import logging
-import os
-import stat
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+import respx
 
 from app.adapters.base import AdapterError, Context
 from app.services import unraid_open_files as parser
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-AGENT_PATH = REPO_ROOT / "deploy" / "unraid" / "open-files-agent.py"
-
-
-def _load_agent():
-    spec = importlib.util.spec_from_file_location("unraid_open_files_agent", AGENT_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-agent = _load_agent()  # noqa: S101 - import by path for a hyphenated deploy script
 
 
 def _entry(
@@ -256,475 +238,284 @@ def test_oversized_output_is_rejected() -> None:
     with pytest.raises(AdapterError) as caught:
         parser.parse_output(oversized)
     assert caught.value.code == "unraid_open_files_output_too_large"
-    with pytest.raises(AdapterError) as caught:
-        parser.parse_command_result(b"x" * (parser.MAX_OUTPUT_BYTES + 1), b"", 0)
-    assert caught.value.code == "unraid_open_files_output_too_large"
-
-
-def test_command_result_success_uses_the_same_validator() -> None:
-    snapshot = parser.parse_command_result(_json_document([_entry()]).encode(), b"", 0)
-    assert snapshot.count == 1
-    assert snapshot.files[0].share == "share"
-
-
-def test_permission_error_from_the_helper_is_actionable() -> None:
-    with pytest.raises(AdapterError) as caught:
-        parser.parse_command_result(
-            "",
-            "open-files-agent: permission denied reading /proc\n",
-            1,
-        )
-    error = caught.value
-    assert error.code == "unraid_open_files_command_failed"
-    assert "permission denied" in error.message.lower()
-    assert "restricted Unraid account" in error.hint
-
-
-def test_other_helper_failure_is_actionable() -> None:
-    with pytest.raises(AdapterError) as caught:
-        parser.parse_command_result("", "smbstatus exploded\ntraceback line", 2)
-    error = caught.value
-    assert error.code == "unraid_open_files_command_failed"
-    assert "exit status 2" in error.message
-    assert "\n" not in error.message
-
-
-def test_non_utf8_and_empty_command_output_are_rejected() -> None:
-    with pytest.raises(AdapterError) as caught:
-        parser.parse_command_result(b"\xff\xfe", b"", 0)
-    assert caught.value.code == "unraid_open_files_invalid"
-    with pytest.raises(AdapterError):
-        parser.parse_command_result("", "", 0)
-    with pytest.raises(AdapterError) as caught:
-        parser.parse_command_result("", "warning only", 0)
-    assert caught.value.code == "unraid_open_files_command_failed"
 
 
 def test_transport_limits_are_documented_constants() -> None:
     assert parser.MAX_ENTRIES == 200
-    assert parser.SSH_TIMEOUT_SECONDS >= 10
+    assert parser.OPEN_FILES_TIMEOUT_SECONDS >= 10
     assert parser.MAX_OUTPUT_BYTES > 0
+    for removed in (
+        "SshConfig",
+        "SSH_BINARY",
+        "FORCED_COMMAND",
+        "SSH_CONNECT_TIMEOUT_SECONDS",
+        "SSH_TIMEOUT_SECONDS",
+        "build_ssh_argv",
+        "build_ssh_command",
+        "parse_command_result",
+    ):
+        assert not hasattr(parser, removed), removed
 
 
 # ---------------------------------------------------------------------------
-# Host helper pure functions
+# HTTP transport to the homelab-ops Unraid plugin listener (A4)
 # ---------------------------------------------------------------------------
 
-
-@pytest.mark.parametrize(
-    ("path", "expected"),
-    [
-        ("/mnt/user/share/example", "share"),
-        ("/mnt/user/media/films/a.mkv", "media"),
-        ("/mnt/user/share", None),
-        ("/mnt/user/", None),
-        ("/mnt/user/../etc/passwd", None),
-        ("/mnt/user/share/../other/file", None),
-        ("/tmp/not-the-array", None),
-        ("/var/run/socket", None),
-        (None, None),
-    ],
-)
-def test_helper_share_derivation(path: Any, expected: str | None) -> None:
-    assert agent.share_of(path) == expected
-
-
-def test_helper_filters_paths_and_maps_metadata() -> None:
-    records = [
-        {"pid": 2, "process": "smbd", "path": "/mnt/user/media/film.mkv"},
-        {"pid": 1, "process": "smbd", "path": "/var/run/nmbd.sock"},
-        {"pid": 3, "process": "smbd", "path": "/mnt/user/media/deleted.tmp (deleted)"},
-        {"pid": 4, "process": "nfsd", "path": "/mnt/user/backups/set.tar"},
-    ]
-    payload = agent.build_report(
-        records,
-        users={2: "alice", "4": "bob"},
-        modes={2: "rw"},
-        generated_at="2026-12-15T00:00:00Z",
-    )
-    assert set(payload) == {"generated_at", "truncated", "files"}
-    assert payload["truncated"] is False
-    assert [one["pid"] for one in payload["files"]] == [4, 2]
-    assert payload["files"][0] == {
-        "pid": 4, "process": "nfsd", "user": "bob", "mode": None,
-        "path": "/mnt/user/backups/set.tar", "share": "backups",
-    }
-    assert payload["files"][1] == {
-        "pid": 2, "process": "smbd", "user": "alice", "mode": "rw",
-        "path": "/mnt/user/media/film.mkv", "share": "media",
-    }
-    for one in payload["files"]:
-        assert set(one) == {"pid", "process", "user", "mode", "path", "share"}
-
-
-def test_helper_sorts_deterministically_and_caps_entries() -> None:
-    records = [
-        {"pid": index + 1, "process": "smbd", "path": f"/mnt/user/share/file-{index:03d}"}
-        for index in range(205)
-    ]
-    forwards = agent.build_report(list(records), generated_at="2026-12-15T00:00:00Z")
-    backwards = agent.build_report(list(reversed(records)), generated_at="2026-12-15T00:00:00Z")
-    assert forwards == backwards
-    assert forwards["truncated"] is True
-    assert len(forwards["files"]) == 200
-    assert forwards["files"][0]["path"] == "/mnt/user/share/file-000"
-
-    exact = agent.build_report(records[:200], generated_at="2026-12-15T00:00:00Z")
-    assert exact["truncated"] is False
-    assert len(exact["files"]) == 200
-
-    # The rendered JSON is stable and parseable.
-    rendered = agent.render_json(forwards)
-    assert rendered == agent.render_json(backwards)
-    assert json.loads(rendered) == forwards
-
-
-def test_helper_smbstatus_parsers_and_absence() -> None:
-    brief = (
-        "Samba version 4.19.0\n"
-        "PID     Username     Group        Machine\n"
-        "----------------------------------------\n"
-        "1234    nobody       nogroup      (ipv4:192.0.2.10:50000)\n"
-        "bad row here\n"
-    )
-    locks = (
-        "Locked files:\n"
-        "Pid     Uid      DenyMode   Access    R/W      Oplock   SharePath   Name\n"
-        "1234    65534    DENY_NONE  0x100081  RDONLY   NONE     /mnt/user/share  file\n"
-        "5678    65534    DENY_NONE  0x120089  RDWR     NONE     /mnt/user/share  other\n"
-    )
-    assert agent.parse_smbstatus_brief(brief) == {1234: "nobody"}
-    assert agent.parse_smbstatus_locks(locks) == {1234: "r", 5678: "rw"}
-
-    calls: list[list[str]] = []
-
-    class Result:
-        returncode = 0
-        stdout = ""
-
-    def fake_run(args: list[str], **kwargs: Any) -> Result:
-        calls.append(args)
-        result = Result()
-        result.stdout = brief if args[-1] == "-b" else locks
-        return result
-
-    users, modes = agent.read_smbstatus(fake_run)
-    assert calls == [["smbstatus", "-b"], ["smbstatus", "-L"]]
-    assert users == {1234: "nobody"}
-    assert modes == {1234: "r", 5678: "rw"}
-
-    def missing(args: list[str], **kwargs: Any) -> Result:
-        raise FileNotFoundError("smbstatus")
-
-    assert agent.read_smbstatus(missing) == ({}, {})
-
-    def failed(args: list[str], **kwargs: Any) -> Result:
-        result = Result()
-        result.returncode = 1
-        return result
-
-    assert agent.read_smbstatus(failed) == ({}, {})
-
-
-def test_scan_proc_paths_ignores_non_array_and_races(tmp_path: Path) -> None:
-    proc = tmp_path / "proc"
-
-    def add_pid(pid: str, comm: str | None, fds: dict[str, str]) -> None:
-        base = proc / pid
-        (base / "fd").mkdir(parents=True)
-        if comm is not None:
-            (base / "comm").write_text(comm + "\n", encoding="utf-8")
-        for fd, target in fds.items():
-            os.symlink(target, base / "fd" / fd)
-
-    add_pid("123", "smbd", {
-        "0": "/mnt/user/share/example",
-        "1": "/var/run/foo.sock",
-        "2": "/mnt/user/share/vanished",
-        "3": "pipe:[123]",
-        "4": "/mnt/user/media/file (deleted)",
-    })
-    add_pid("456", None, {"0": "/mnt/user/backups/set.tar"})
-    # A PID whose fd directory disappears before it can be listed.
-    (proc / "999" / "fd").mkdir(parents=True)
-    # A PID whose fd directory refuses permission.
-    (proc / "789" / "fd").mkdir(parents=True)
-    (proc / "not-a-pid").mkdir()
-
-    real_listdir = os.listdir
-    real_readlink = os.readlink
-
-    def fake_listdir(path: str) -> list[str]:
-        if path.endswith(os.path.join("999", "fd")):
-            raise FileNotFoundError(path)
-        if path.endswith(os.path.join("789", "fd")):
-            raise PermissionError(path)
-        return real_listdir(path)
-
-    def fake_readlink(path: str) -> str:
-        if path.endswith(os.path.join("123", "fd", "2")):
-            raise FileNotFoundError(path)
-        return real_readlink(path)
-
-    records = agent.scan_proc_paths(str(proc), readlink=fake_readlink, listdir=fake_listdir)
-    assert records == [
-        {"pid": 123, "process": "smbd", "path": "/mnt/user/share/example"},
-        {"pid": 456, "process": None, "path": "/mnt/user/backups/set.tar"},
-    ]
-
-
-def test_scan_proc_paths_propagates_root_permission_error() -> None:
-    def denied(path: str) -> list[str]:
-        raise PermissionError(path)
-
-    with pytest.raises(PermissionError):
-        agent.scan_proc_paths("/proc", listdir=denied)
-
-
-def test_helper_main_reports_permission_denied_on_stderr(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    def denied() -> list[dict[str, Any]]:
-        raise PermissionError("/proc")
-
-    monkeypatch.setattr(agent, "scan_proc_paths", denied)
-    assert agent.main(["--anything"]) == 1
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "permission denied" in captured.err
-    assert len(captured.err) < 200
-
-
-def test_helper_main_writes_bounded_json_with_injected_scan(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr(
-        agent,
-        "scan_proc_paths",
-        lambda: [{"pid": 7, "process": "smbd", "path": "/mnt/user/share/example"}],
-    )
-    monkeypatch.setattr(agent, "read_smbstatus", lambda: ({7: "nobody"}, {7: "r"}))
-    assert agent.main(["ignored", "arguments"]) == 0
-    captured = capsys.readouterr()
-    payload = json.loads(captured.out)
-    assert captured.err == ""
-    assert set(payload) == {"generated_at", "truncated", "files"}
-    assert payload["files"] == [{
-        "pid": 7,
-        "process": "smbd",
-        "user": "nobody",
-        "mode": "r",
-        "path": "/mnt/user/share/example",
-        "share": "share",
-    }]
-    assert payload["truncated"] is False
-    assert payload["generated_at"].endswith("Z")
-
-
-# ---------------------------------------------------------------------------
-# Forced-command SSH transport (A4)
-# ---------------------------------------------------------------------------
-
-PRIVATE_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nEXAMPLE-PRIVATE-KEY-MATERIAL-DO-NOT-LOG\n-----END OPENSSH PRIVATE KEY-----\n"
-HOST_KEY = "tower.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkeybody"
-SECRET_SENTINELS = (
-    "EXAMPLE-PRIVATE-KEY-MATERIAL-DO-NOT-LOG",
-    "AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkeybody",
-)
-SSH_CONFIG: dict[str, Any] = {
-    "url": "https://tower.example.com",
-    "api_key": "example-graphql-key",
-    "ssh_user": "nexdeck-open-files",
-    "ssh_port": 2222,
-    "ssh_private_key": PRIVATE_KEY,
-    "ssh_host_key": HOST_KEY,
-}
-_MISSING = object()
-
-
-def _chunks(value: bytes | list[bytes] | str) -> list[bytes]:
-    if isinstance(value, list):
-        return value
-    if isinstance(value, str):
-        return [value.encode("utf-8")] if value else []
-    return [value] if value else []
-
-
-class FakeStream:
-    def __init__(self, chunks: list[bytes], *, hang: bool = False) -> None:
-        self._chunks = list(chunks)
-        self._hang = hang
-
-    async def read(self, _size: int = 65536) -> bytes:
-        if self._hang:
-            await asyncio.sleep(60)
-            return b""
-        if not self._chunks:
-            return b""
-        return self._chunks.pop(0)
-
-
-class FakeProcess:
-    """Stand-in for asyncio.subprocess.Process used by the transport tests."""
-
-    def __init__(
-        self,
-        stdout: bytes | list[bytes] | str = b"",
-        stderr: bytes | list[bytes] | str = b"",
-        *,
-        returncode: int = 0,
-        hang: bool = False,
-    ) -> None:
-        self.stdout = FakeStream(_chunks(stdout), hang=hang)
-        self.stderr = FakeStream(_chunks(stderr), hang=hang)
-        self._expected_code = returncode
-        self.returncode: int | None = None
-        self.killed = False
-        self.wait_calls = 0
-
-    def kill(self) -> None:
-        self.killed = True
-        if self.returncode is None:
-            self.returncode = -9
-
-    async def wait(self) -> int:
-        self.wait_calls += 1
-        if self.returncode is None:
-            self.returncode = self._expected_code
-        return self.returncode
-
-
-def _read_text(path: str) -> str:
-    with open(path, encoding="utf-8") as handle:
-        return handle.read()
-
-
-def _all_gone(paths: list[str]) -> bool:
-    return bool(paths) and all(not os.path.exists(path) for path in paths)
+TOKEN = "example-open-files-token-do-not-log"
+SECRET_SENTINELS = (TOKEN,)
 
 
 def _context() -> Context:
     return Context(httpx.AsyncClient())
 
 
-def _fake_exec(process: FakeProcess, calls: list[tuple[tuple[str, ...], dict[str, Any]]]):
-    async def spawn(*args: Any, **kwargs: Any) -> FakeProcess:
-        calls.append((tuple(args), dict(kwargs)))
-        return process
-
-    return spawn
-
-
-def _secret_paths(argv: list[str]) -> tuple[str, str]:
-    key_path = argv[argv.index("-i") + 1]
-    known_option = next(part for part in argv if part.startswith("UserKnownHostsFile="))
-    known_path = known_option.split("=", 1)[1]
-    return key_path, known_path
+CONFIG: dict[str, Any] = {
+    "url": "https://tower.example.com",
+    "api_key": "example-graphql-key",
+    "open_files_token": TOKEN,
+}
+ENDPOINT = "https://tower.example.com:8443/open-files.php"
+_MISSING = object()
 
 
-def test_build_ssh_command_uses_required_options_and_fixed_remote_command() -> None:
-    settings = parser.validate_config(SSH_CONFIG)
-    argv = parser.build_ssh_argv(settings, key_path="/tmp/key", known_hosts_path="/tmp/known_hosts")
-    assert isinstance(argv, list) and all(isinstance(part, str) for part in argv)
-    assert argv[0] == "ssh"
-    options = {argv[index + 1] for index, part in enumerate(argv[:-1]) if part == "-o"}
-    assert {
-        "BatchMode=yes",
-        "IdentitiesOnly=yes",
-        "StrictHostKeyChecking=yes",
-        "ConnectTimeout=5",
-        "UserKnownHostsFile=/tmp/known_hosts",
-        "GlobalKnownHostsFile=/dev/null",
-        "PreferredAuthentications=publickey",
-        "PasswordAuthentication=no",
-        "KbdInteractiveAuthentication=no",
-    } <= options
-    assert argv[argv.index("-i") + 1] == "/tmp/key"
-    assert argv[argv.index("-p") + 1] == "2222"
-    assert argv[-2] == "nexdeck-open-files@tower.example.com"
-    assert argv[-1] == parser.FORCED_COMMAND == "/usr/local/bin/homelab-ops-open-files"
-    assert "-T" in argv
-    assert "-tt" not in argv
-
-    assert parser.build_ssh_command(SSH_CONFIG, key_path="/tmp/key", known_hosts_path="/tmp/known_hosts") == argv
-
-
-def test_extra_config_keys_and_widget_options_cannot_alter_the_argv() -> None:
-    base = parser.build_ssh_command(SSH_CONFIG, key_path="/tmp/key", known_hosts_path="/tmp/known_hosts")
-    noisy = {
-        **SSH_CONFIG,
-        "id": "reboot",
-        "command": "id; reboot",
-        "ssh_options": "-oProxyCommand=example",
-        "options": {"anything": "x"},
-        "shell": True,
+def test_derived_url_uses_integration_host_on_plugin_port() -> None:
+    settings = parser.validate_config(CONFIG)
+    assert settings == parser.OpenFilesConfig(base_url="https://tower.example.com:8443", token=TOKEN)
+    assert parser.endpoint_url(settings) == ENDPOINT
+    assert parser.request_headers(settings) == {
+        "X-Homelab-Ops-Token": TOKEN,
+        "Accept": "application/json",
     }
-    assert parser.build_ssh_command(noisy, key_path="/tmp/key", known_hosts_path="/tmp/known_hosts") == base
+
+
+def test_token_is_stripped_and_explicit_url_is_normalized() -> None:
+    settings = parser.validate_config({
+        **CONFIG,
+        "open_files_token": f"  {TOKEN}  ",
+        "open_files_url": "https://unraid.example.net:9123/",
+    })
+    assert settings.token == TOKEN
+    assert settings.base_url == "https://unraid.example.net:9123"
+    assert parser.endpoint_url(settings) == "https://unraid.example.net:9123/open-files.php"
+
+
+@pytest.mark.parametrize(
+    "integration_url",
+    [
+        "https://tower.example.com",
+        "http://tower.example.com",
+        "http://tower.example.com:8080",
+        "https://tower.example.com/",
+    ],
+)
+def test_derived_url_always_uses_https_on_plugin_port(integration_url: str) -> None:
+    settings = parser.validate_config({**CONFIG, "url": integration_url})
+    assert settings.base_url == "https://tower.example.com:8443"
+
+
+def test_plain_http_helper_url_is_refused_with_https_hint() -> None:
+    with pytest.raises(AdapterError) as caught:
+        parser.validate_config({**CONFIG, "open_files_url": "http://tower:8443"})
+    error = caught.value
+    assert error.code == "unraid_open_files_config_invalid"
+    assert "https" in error.hint.lower() and "8443" in error.hint
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("https://tower:8443", "https://tower:8443"),
+        ("https://tower", "https://tower:8443"),
+        ("https://tower.example.com", "https://tower.example.com:8443"),
+        ("https://tower.example.com/", "https://tower.example.com:8443"),
+        ("https://tower.example.com:9443", "https://tower.example.com:9443"),
+        ("https://192.0.2.10", "https://192.0.2.10:8443"),
+        ("https://[2001:db8::10]:9443", "https://[2001:db8::10]:9443"),
+    ],
+)
+def test_explicit_helper_url_ports_and_normalization(value: str, expected: str) -> None:
+    settings = parser.validate_config({**CONFIG, "open_files_url": value})
+    assert settings.base_url == expected
+
+
+def test_explicit_helper_url_wins_even_when_integration_url_is_unusable() -> None:
+    settings = parser.validate_config({
+        "url": "",
+        "open_files_token": TOKEN,
+        "open_files_url": "https://unraid.example.net",
+    })
+    assert settings.base_url == "https://unraid.example.net:8443"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "http://tower:8099",
+        "http://tower:8443",
+        "http://tower",
+        "ftp://tower:8443",
+        "tower:8443",
+        "https://",
+        "https://user@tower:8443",
+        "https://user:pass@tower:8443",
+        "https://tower:8443/open-files.php",
+        "https://tower:8443/api",
+        "https://tower:8443?x=1",
+        "https://tower:8443/?x=1",
+        "https://tower:8443#fragment",
+        "https://tower:0",
+        "https://tower:65536",
+        "https://tower:-1",
+        "https://tower:notaport",
+        "https://host name:8443",
+        "https://host\treboot:8443",
+        "https://[2001:db8::10",
+        "https://host/path",
+        "https://host\nreboot",
+    ],
+)
+def test_invalid_explicit_helper_url_is_refused(value: str) -> None:
+    with pytest.raises(AdapterError) as caught:
+        parser.validate_config({**CONFIG, "open_files_url": value})
+    assert caught.value.code == "unraid_open_files_config_invalid"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "ftp://tower.example.com",
+        "tower.example.com",
+        "https://user@tower.example.com",
+        "http://user:pass@tower.example.com",
+        "https://tower.example.com/unraid",
+        "http://tower.example.com/?x=1",
+        "https://tower.example.com#fragment",
+        "https://tower.example.com:0",
+        "http://tower.example.com:99999",
+    ],
+)
+def test_invalid_or_missing_integration_url_cannot_derive_a_base_url(value: Any) -> None:
+    with pytest.raises(AdapterError) as caught:
+        parser.validate_config({**CONFIG, "url": value})
+    assert caught.value.code == "unraid_open_files_config_invalid"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        _MISSING,
+        None,
+        "",
+        "   \n\t",
+        123,
+        "x" * 513,
+        "line\nbreak",
+        "carriage\rreturn",
+        "nul\x00byte",
+        "delete\x7fchar",
+    ],
+)
+def test_missing_or_invalid_token_is_refused_with_the_token_path(value: Any) -> None:
+    config = dict(CONFIG)
+    if value is _MISSING:
+        config.pop("open_files_token", None)
+    else:
+        config["open_files_token"] = value
+    with pytest.raises(AdapterError) as caught:
+        parser.validate_config(config)
+    error = caught.value
+    assert error.code == "unraid_open_files_config_invalid"
+    assert "/boot/config/plugins/homelab-ops/token" in error.hint
+
+
+def test_snapshot_signature_stays_config_and_ctx() -> None:
     assert list(inspect.signature(parser.snapshot).parameters) == ["config", "ctx"]
 
 
-def test_host_defaults_to_url_and_explicit_host_and_ipv6_are_validated() -> None:
-    assert parser.validate_config(SSH_CONFIG).host == "tower.example.com"
-    explicit = parser.validate_config({**SSH_CONFIG, "ssh_host": "unraid.example.net", "ssh_port": None})
-    assert (explicit.host, explicit.port) == ("unraid.example.net", 22)
-    ipv6 = parser.validate_config({
-        **SSH_CONFIG,
-        "ssh_host": "[2001:db8::10]",
-        "ssh_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkeybody",
-    })
-    assert ipv6.host == "2001:db8::10"
-    assert ipv6.host_key.startswith("[2001:db8::10]:2222 ssh-ed25519 ")
+@respx.mock
+async def test_snapshot_get_exact_url_with_token_header_parses_success_json() -> None:
+    route = respx.get(ENDPOINT).mock(
+        return_value=httpx.Response(200, text=_json_document([_entry()]))
+    )
+    snapshot = await parser.snapshot(CONFIG, _context())
+    assert route.called
+    request = route.calls.last.request
+    assert request.method == "GET"
+    assert str(request.url) == ENDPOINT
+    assert request.headers["X-Homelab-Ops-Token"] == TOKEN
+    assert request.headers["Accept"] == "application/json"
+    assert snapshot.generated_at == datetime(2026, 12, 15, tzinfo=UTC)
+    assert snapshot.truncated is False
+    assert snapshot.count == 1
+    assert snapshot.files[0] == parser.OpenFile(
+        pid=123,
+        process="smbd",
+        user="nobody",
+        mode="r",
+        path="/mnt/user/share/example",
+        share="share",
+    )
 
 
-def test_bare_host_key_line_gets_host_and_port_prefix() -> None:
-    bare = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkeybody example"
-    settings = parser.validate_config({**SSH_CONFIG, "ssh_host_key": bare})
-    assert settings.host_key == f"[tower.example.com]:2222 {bare}"
-    default_port = parser.validate_config({**SSH_CONFIG, "ssh_host_key": bare, "ssh_port": 22})
-    assert default_port.host_key == f"tower.example.com {bare}"
+@respx.mock
+async def test_snapshot_uses_explicit_helper_url_endpoint() -> None:
+    endpoint = "https://unraid.example.net:9443/open-files.php"
+    route = respx.get(endpoint).mock(
+        return_value=httpx.Response(200, text=_json_document([_entry()]))
+    )
+    snapshot = await parser.snapshot({**CONFIG, "open_files_url": "https://unraid.example.net:9443"}, _context())
+    assert snapshot.count == 1
+    assert route.called
+    assert str(route.calls.last.request.url) == endpoint
+
+
+class RecordingContext:
+    """Stand-in Context that records the request arguments snapshot passes."""
+
+    def __init__(self, response: httpx.Response) -> None:
+        self.response = response
+        self.calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        self.calls.append((method, url, dict(kwargs)))
+        return self.response
+
+
+async def test_snapshot_passes_module_timeout_headers_and_adapter_verify_flag() -> None:
+    for insecure, verify in ((None, False), (True, False), (False, True)):
+        config = dict(CONFIG)
+        if insecure is not None:
+            config["insecure"] = insecure
+        ctx = RecordingContext(httpx.Response(200, text=_json_document([_entry()])))
+        snapshot = await parser.snapshot(config, ctx)
+        assert snapshot.count == 1
+        method, url, kwargs = ctx.calls[0]
+        assert method == "GET"
+        assert url == ENDPOINT
+        assert kwargs["headers"] == {"X-Homelab-Ops-Token": TOKEN, "Accept": "application/json"}
+        assert kwargs["timeout"] == parser.OPEN_FILES_TIMEOUT_SECONDS
+        assert kwargs["verify"] is verify
 
 
 @pytest.mark.parametrize(
     ("field", "value"),
     [
-        ("ssh_host", "../x"),
-        ("ssh_host", "host;reboot"),
-        ("ssh_host", "-oProxyCommand=x"),
-        ("ssh_host", "host name"),
-        ("ssh_host", "tower.example.com:22"),
-        ("ssh_host", "host\nreboot"),
-        ("ssh_user", "a b"),
-        ("ssh_user", "root;reboot"),
-        ("ssh_user", "-oProxyCommand=x"),
-        ("ssh_user", ""),
-        ("ssh_port", 0),
-        ("ssh_port", 99999),
-        ("ssh_port", -1),
-        ("ssh_port", "22;reboot"),
-        ("ssh_port", "22.5"),
-        ("ssh_port", True),
-        ("ssh_private_key", ""),
-        ("ssh_private_key", "   "),
-        ("ssh_host_key", ""),
-        ("ssh_host_key", "tower.example.com ssh-ed25519 AAAA\nevil ssh-ed25519 BBBB"),
-        ("ssh_host_key", "not-a-known-hosts-line"),
-        ("url", ""),
-        ("ssh_user", _MISSING),
-        ("ssh_private_key", _MISSING),
-        ("ssh_host_key", _MISSING),
+        ("open_files_url", "ftp://tower:8443"),
+        ("open_files_url", "http://tower:8443"),
+        ("open_files_url", "https://user:pass@tower:8443"),
+        ("open_files_url", "https://tower:8443/open-files.php"),
+        ("open_files_url", "https://tower:8443?x=1"),
+        ("open_files_token", ""),
+        ("open_files_token", _MISSING),
+        ("open_files_token", "line\nbreak"),
+        ("url", "ftp://tower.example.com"),
     ],
 )
-async def test_invalid_config_is_refused_before_any_spawn(
-    monkeypatch: pytest.MonkeyPatch, field: str, value: Any
-) -> None:
-    spawned: list[Any] = []
-
-    async def forbidden_spawn(*args: Any, **kwargs: Any) -> Any:
-        spawned.append((args, kwargs))
-        raise AssertionError("invalid config must never spawn ssh")
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", forbidden_spawn)
-    config = dict(SSH_CONFIG)
+@respx.mock
+async def test_invalid_config_is_refused_before_any_request(field: str, value: Any) -> None:
+    route = respx.get(ENDPOINT).mock(return_value=httpx.Response(200, text=_json_document()))
+    config = dict(CONFIG)
     if value is _MISSING:
         config.pop(field, None)
     else:
@@ -732,119 +523,186 @@ async def test_invalid_config_is_refused_before_any_spawn(
     with pytest.raises(AdapterError) as caught:
         await parser.snapshot(config, _context())
     assert caught.value.code == "unraid_open_files_config_invalid"
-    assert spawned == []
+    assert not route.called
 
 
-async def test_snapshot_spawns_argument_array_parses_output_and_cleans_key_files(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    process = FakeProcess(stdout=_json_document([_entry()]).encode(), returncode=0)
-    calls: list[tuple[tuple[str, ...], dict[str, Any]]] = []
-    seen_paths: list[str] = []
-
-    async def spawn(*args: Any, **kwargs: Any) -> FakeProcess:
-        calls.append((tuple(args), dict(kwargs)))
-        argv = [str(part) for part in args]
-        key_path, known_path = _secret_paths(argv)
-        seen_paths.extend([key_path, known_path])
-        for path in (key_path, known_path):
-            assert stat.S_IMODE(os.stat(path).st_mode) == 0o600, path
-            assert stat.S_IMODE(os.stat(path).st_mode) & 0o077 == 0, path
-        assert _read_text(key_path) == PRIVATE_KEY
-        assert _read_text(known_path) == HOST_KEY + "\n"
-        return process
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
-    snapshot = await parser.snapshot(SSH_CONFIG, _context())
-    assert snapshot.count == 1
-    assert snapshot.files[0].path == "/mnt/user/share/example"
-    assert len(calls) == 1
-    args, kwargs = calls[0]
-    assert isinstance(args, tuple) and all(isinstance(part, str) for part in args)
-    assert "shell" not in kwargs
-    assert set(kwargs) <= {"stdin", "stdout", "stderr"}
-    argv = list(args)
-    assert argv[0] == "ssh"
-    assert argv[-1] == parser.FORCED_COMMAND
-    assert "-T" in argv
-    assert _all_gone(seen_paths), "key files must be deleted in finally"
-
-
-async def test_nonzero_exit_maps_through_parse_command_result_with_permission_hint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    process = FakeProcess(stderr="open-files-agent: permission denied reading /proc\n", returncode=1)
-    calls: list[Any] = []
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec(process, calls))
+@respx.mock
+@pytest.mark.parametrize("status", [401, 403])
+async def test_unauthorized_status_maps_to_actionable_error(status: int) -> None:
+    respx.get(ENDPOINT).mock(return_value=httpx.Response(status, text="unauthorized"))
     with pytest.raises(AdapterError) as caught:
-        await parser.snapshot(SSH_CONFIG, _context())
+        await parser.snapshot(CONFIG, _context())
     error = caught.value
-    assert error.code == "unraid_open_files_command_failed"
-    assert "permission denied" in error.message.lower()
-    assert "restricted Unraid account" in error.hint
+    assert error.code == "open_files_unauthorized"
+    assert "refused the token" in error.message.lower()
+    assert "/boot/config/plugins/homelab-ops/token" in error.hint
+    assert "TLS" in error.hint
 
 
-async def test_timeout_raises_adapter_error_and_kills_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(parser, "SSH_TIMEOUT_SECONDS", 0.05)
-    process = FakeProcess(hang=True)
-    calls: list[Any] = []
-    seen_paths: list[str] = []
-
-    async def spawn(*args: Any, **kwargs: Any) -> FakeProcess:
-        calls.append((args, kwargs))
-        key_path, known_path = _secret_paths([str(part) for part in args])
-        seen_paths.extend([key_path, known_path])
-        return process
-
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+@respx.mock
+async def test_not_found_maps_to_plugin_missing() -> None:
+    respx.get(ENDPOINT).mock(return_value=httpx.Response(404, text="not found"))
     with pytest.raises(AdapterError) as caught:
-        await parser.snapshot(SSH_CONFIG, _context())
-    assert caught.value.code == "unraid_open_files_timeout"
-    assert process.killed is True
-    assert len(calls) == 1
-    assert _all_gone(seen_paths)
+        await parser.snapshot(CONFIG, _context())
+    error = caught.value
+    assert error.code == "open_files_plugin_missing"
+    assert "not installed" in error.message.lower() and "not running" in error.message.lower()
+    assert "deploy/unraid/homelab-ops.plg" in error.hint
+    assert "/etc/rc.d/rc.homelab-ops status" in error.hint
 
 
-async def test_oversized_output_is_refused_and_kills_process(monkeypatch: pytest.MonkeyPatch) -> None:
-    huge = b"x" * (parser.MAX_OUTPUT_BYTES + 1)
-    process = FakeProcess(stdout=[huge], returncode=0)
-    calls: list[Any] = []
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec(process, calls))
+@respx.mock
+@pytest.mark.parametrize("status", [500, 502, 503])
+async def test_other_http_error_maps_to_http_error_with_status(status: int) -> None:
+    respx.get(ENDPOINT).mock(return_value=httpx.Response(status, text="broken"))
     with pytest.raises(AdapterError) as caught:
-        await parser.snapshot(SSH_CONFIG, _context())
+        await parser.snapshot(CONFIG, _context())
+    error = caught.value
+    assert error.code == "open_files_http_error"
+    assert str(status) in error.message
+
+
+@respx.mock
+@pytest.mark.parametrize("error", [httpx.ReadTimeout("slow"), httpx.ConnectTimeout("slow")])
+async def test_timeout_maps_to_open_files_timeout(error: httpx.TimeoutException) -> None:
+    respx.get(ENDPOINT).mock(side_effect=error)
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot(CONFIG, _context())
+    assert caught.value.code == "open_files_timeout"
+    assert "did not answer" in caught.value.message
+    assert "8443" in caught.value.hint
+    assert "TLS" in caught.value.hint
+
+
+@respx.mock
+async def test_connect_error_maps_to_unavailable_not_an_empty_list() -> None:
+    respx.get(ENDPOINT).mock(side_effect=httpx.ConnectError("connection refused"))
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot(CONFIG, _context())
+    assert caught.value.code == "unraid_open_files_unavailable"
+    assert "could not be reached" in caught.value.message
+    assert "8443" in caught.value.hint
+    assert "insecure" in caught.value.hint.lower()
+
+
+@respx.mock
+async def test_certificate_verification_failure_maps_to_open_files_tls() -> None:
+    import ssl
+
+    failure = httpx.ConnectError("certificate verify failed")
+    failure.__cause__ = ssl.SSLCertVerificationError("certificate verify failed")
+    respx.get(ENDPOINT).mock(side_effect=failure)
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot({**CONFIG, "insecure": False}, _context())
+    error = caught.value
+    assert error.code == "open_files_tls"
+    assert "certificate" in error.message.lower()
+    assert "insecure" in error.hint.lower() or "Ignore TLS errors" in error.hint
+    assert "8443" in error.hint
+
+
+@respx.mock
+async def test_oversized_response_body_is_refused() -> None:
+    respx.get(ENDPOINT).mock(
+        return_value=httpx.Response(200, content=b"x" * (parser.MAX_OUTPUT_BYTES + 1))
+    )
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot(CONFIG, _context())
     assert caught.value.code == "unraid_open_files_output_too_large"
-    assert process.killed is True
-    assert len(calls) == 1
 
 
-async def test_key_and_host_key_material_never_appears_in_errors_or_logs(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+@respx.mock
+async def test_html_response_is_parse_invalid_and_never_invented_data() -> None:
+    respx.get(ENDPOINT).mock(
+        return_value=httpx.Response(200, text="<html><body>Login</body></html>")
+    )
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot(CONFIG, _context())
+    assert caught.value.code == "unraid_open_files_invalid"
+    assert "not valid JSON" in caught.value.message
+
+
+@respx.mock
+async def test_empty_response_body_is_parse_invalid() -> None:
+    respx.get(ENDPOINT).mock(return_value=httpx.Response(200, text="   "))
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot(CONFIG, _context())
+    assert caught.value.code == "unraid_open_files_invalid"
+
+
+@respx.mock
+async def test_auth_failed_exception_maps_to_unauthorized() -> None:
+    from app.adapters.base import AuthFailed
+
+    class AuthFailingContext:
+        async def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+            raise AuthFailed(status=401)
+
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot(CONFIG, AuthFailingContext())
+    assert caught.value.code == "open_files_unauthorized"
+
+
+@respx.mock
+async def test_token_never_appears_in_errors_or_logs(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
 
     def assert_clean(text: str) -> None:
         assert not any(sentinel in text for sentinel in SECRET_SENTINELS)
-        assert "BatchMode=yes" not in text
-        assert "UserKnownHostsFile" not in text
-        assert "-o" not in text
+        assert "X-Homelab-Ops-Token" not in text
 
     with pytest.raises(AdapterError) as invalid:
-        await parser.snapshot({**SSH_CONFIG, "ssh_host": "host;reboot"}, _context())
+        await parser.snapshot({**CONFIG, "open_files_url": "https://tower:8443/path"}, _context())
+    assert invalid.value.code == "unraid_open_files_config_invalid"
     assert_clean(str(invalid.value))
     assert_clean(invalid.value.hint)
 
-    process = FakeProcess(stderr="ssh: Permission denied (publickey)\n", returncode=255)
-    calls: list[Any] = []
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec(process, calls))
-    with pytest.raises(AdapterError) as failed:
-        await parser.snapshot(SSH_CONFIG, _context())
-    assert_clean(str(failed.value))
-    assert_clean(failed.value.hint)
-    assert_clean(caplog.text)
-    assert "unraid open-files" in caplog.text
+    route = respx.get(ENDPOINT).mock(
+        side_effect=[
+            httpx.Response(401, text="unauthorized"),
+            httpx.Response(404, text="missing"),
+            httpx.Response(500, text="boom"),
+            httpx.Response(200, text="<html>nope</html>"),
+            httpx.Response(200, text=_json_document([_entry()])),
+        ]
+    )
+    for expected_code in (
+        "open_files_unauthorized",
+        "open_files_plugin_missing",
+        "open_files_http_error",
+        "unraid_open_files_invalid",
+    ):
+        with pytest.raises(AdapterError) as failed:
+            await parser.snapshot(CONFIG, _context())
+        assert failed.value.code == expected_code
+        assert_clean(str(failed.value))
+        assert_clean(failed.value.hint)
+        assert_clean(repr(failed.value.__cause__))
 
-    process = FakeProcess(stdout=_json_document([_entry()]).encode(), returncode=0)
-    calls.clear()
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec(process, calls))
-    assert (await parser.snapshot(SSH_CONFIG, _context())).count == 1
+    snapshot = await parser.snapshot(CONFIG, _context())
+    assert snapshot.count == 1
+    assert route.call_count == 5
     assert_clean(caplog.text)
+    assert "unraid open-files request failed: unauthorized" in caplog.text
+    assert "unraid open-files request failed: plugin_missing" in caplog.text
+    assert "unraid open-files request failed: http_error" in caplog.text
+
+
+@respx.mock
+async def test_timeout_and_connect_errors_never_leak_the_token(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    respx.get(ENDPOINT).mock(
+        side_effect=[httpx.ReadTimeout("slow"), httpx.ConnectError("refused")]
+    )
+    with pytest.raises(AdapterError) as timed_out:
+        await parser.snapshot(CONFIG, _context())
+    assert timed_out.value.code == "open_files_timeout"
+    assert TOKEN not in str(timed_out.value) and TOKEN not in timed_out.value.hint
+
+    with pytest.raises(AdapterError) as unreachable:
+        await parser.snapshot(CONFIG, _context())
+    assert unreachable.value.code == "unraid_open_files_unavailable"
+    assert TOKEN not in str(unreachable.value) and TOKEN not in unreachable.value.hint
+    assert TOKEN not in caplog.text

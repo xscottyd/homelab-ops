@@ -1,17 +1,18 @@
-"""Parser, validation and SSH transport for the Unraid bounded open-files helper.
+"""Parser, validation and HTTP transport for the Unraid bounded open-files helper.
 
-The host helper (``deploy/unraid/open-files-agent.py``) is the only thing
-that reads ``/proc/<pid>/fd``. This module turns its bounded JSON document
-into a typed :class:`OpenFiles` snapshot for the Unraid adapter and refuses
-anything malformed instead of presenting a healthy empty list.
+The homelab-ops Unraid plugin (``deploy/unraid/homelab-ops.plg``) runs a
+root-owned HTTPS listener on port 8443 (reusing Unraid's own TLS
+certificate) that reads ``/proc/<pid>/fd`` and exposes
+``GET /open-files.php`` with the ``X-Homelab-Ops-Token`` header. This module
+turns its bounded JSON document into a typed :class:`OpenFiles` snapshot for
+the Unraid adapter and refuses anything malformed instead of presenting a
+healthy empty list.
 
-The transport runs the helper through SSH with a fixed argument array and a
-dedicated key whose ``authorized_keys`` entry forces
-``/usr/local/bin/homelab-ops-open-files``. No shell is involved and no widget
-input reaches the command line. The config inputs are validated first; the
-timeout is bounded by :data:`SSH_TIMEOUT_SECONDS` and output by
-:data:`MAX_OUTPUT_BYTES` before ``stdout``, ``stderr`` and the exit status are
-handed to :func:`parse_command_result`.
+The transport validates the connection fields first, then asks the listener
+over HTTP through the adapter's ``Context.request``. The timeout is bounded by
+:data:`OPEN_FILES_TIMEOUT_SECONDS` and the answer by
+:data:`MAX_OUTPUT_BYTES` before the body text is handed to
+:func:`parse_output`.
 
 Path-length policy: a path longer than :data:`MAX_PATH_LENGTH` characters is
 **refused** with an :class:`AdapterError` rather than truncated, because a
@@ -22,19 +23,19 @@ set to ``True``.
 
 from __future__ import annotations
 
-import asyncio
 import ipaddress
 import json
 import logging
-import os
 import re
-import tempfile
+import ssl
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from ..adapters.base import AdapterError, Context
+import httpx
+
+from ..adapters.base import AdapterError, AuthFailed, Context, Unreachable
 
 logger = logging.getLogger(__name__)
 
@@ -44,27 +45,34 @@ MAX_ENTRIES = 200
 MAX_PATH_LENGTH = 4096
 #: Bound for process, user, mode and share strings.
 MAX_TEXT_LENGTH = 256
-#: Bound for the helper's whole stdout document.
+#: Bound for the helper's whole response document.
 MAX_OUTPUT_BYTES = 1024 * 1024
-#: Poll/transport timeout the SSH slice must use.
-SSH_TIMEOUT_SECONDS = 10.0
+#: Timeout the open-files request must use.
+OPEN_FILES_TIMEOUT_SECONDS = 10.0
 #: Only paths under this root are ever accepted.
 USER_ROOT = "/mnt/user/"
+#: Port the homelab-ops Unraid plugin listener uses when none is given.
+DEFAULT_OPEN_FILES_PORT = 8443
 
-#: The SSH client binary installed in the app image.
-SSH_BINARY = "ssh"
-#: Remote command requested of the forced-command account.
-FORCED_COMMAND = "/usr/local/bin/homelab-ops-open-files"
-#: Connection timeout handed to ssh itself.
-SSH_CONNECT_TIMEOUT_SECONDS = 5
-#: Read granularity while capping stdout/stderr.
-_READ_CHUNK_BYTES = 65536
-#: Seconds to wait for a killed process to be reaped.
-_KILL_WAIT_SECONDS = 1.0
+#: Plain DNS label or IP label in a hostname (no shell or URL punctuation).
+_PLAIN_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$")
 
-_USER_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
-_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$")
-_OPENSSH_KEY_PREFIXES = ("ssh-", "ecdsa-", "sk-ssh-", "sk-ecdsa-")
+_TOKEN_HINT = (
+    "Paste the token from /boot/config/plugins/homelab-ops/token on the Unraid host; "
+    "the homelab-ops Unraid plugin writes it there."
+)
+_URL_HINT = (
+    "Set the open-files helper URL to https://<host>:8443, or leave it empty to use the "
+    "host from URL on port 8443; see docs/setup/unraid.md."
+)
+_HTTPS_HINT = (
+    "Use https://<unraid-host>:8443 for the open-files helper URL; plain HTTP is refused."
+)
+_TLS_HINT = (
+    "The Unraid HTTPS certificate on port 8443 is usually self-signed: trust it or turn on "
+    "Ignore TLS errors (insecure) for this integration; a TLS trust problem shows up as a "
+    "connection error when verification is on; see docs/setup/unraid.md."
+)
 
 _ROOT_KEYS = frozenset({"generated_at", "truncated", "files"})
 _ENTRY_KEYS = frozenset({"pid", "process", "user", "mode", "path", "share"})
@@ -95,6 +103,14 @@ class OpenFiles:
         return len(self.files)
 
 
+@dataclass(frozen=True)
+class OpenFilesConfig:
+    """Validated values needed for one open-files HTTP request."""
+
+    base_url: str
+    token: str
+
+
 def _invalid(detail: str) -> AdapterError:
     return AdapterError(
         f"The Unraid open-files helper returned invalid data: {detail}",
@@ -108,14 +124,6 @@ def _too_large(detail: str) -> AdapterError:
         f"The Unraid open-files helper returned too much data: {detail}",
         code="unraid_open_files_output_too_large",
         hint="The helper must emit at most 200 entries and a bounded JSON document.",
-    )
-
-
-def _command_failed(detail: str, *, hint: str = "") -> AdapterError:
-    return AdapterError(
-        f"The Unraid open-files helper failed: {detail}",
-        code="unraid_open_files_command_failed",
-        hint=hint or "Check that the helper is installed and the forced SSH command works.",
     )
 
 
@@ -272,382 +280,291 @@ def parse_output(text: str) -> OpenFiles:
     )
 
 
-def _to_text(value: Any, what: str, max_bytes: int) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bytes):
-        if len(value) > max_bytes:
-            raise _too_large(f"{what} exceeds {max_bytes} bytes.")
-        try:
-            return value.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise _invalid(f"{what} is not valid UTF-8.") from error
-    if isinstance(value, str):
-        if len(value.encode("utf-8", errors="replace")) > max_bytes:
-            raise _too_large(f"{what} exceeds {max_bytes} bytes.")
-        return value
-    raise _invalid(f"{what} must be text or bytes.")
-
-
-def _bounded_stderr(text: str) -> str:
-    cleaned = " ".join(text.split())
-    return cleaned[:300]
-
-
-@dataclass(frozen=True)
-class SshConfig:
-    """Validated values needed for one forced-command SSH call."""
-
-    host: str
-    user: str
-    port: int
-    private_key: str
-    host_key: str
+# ---------------------------------------------------------------------------
+# HTTP transport configuration
+# ---------------------------------------------------------------------------
 
 
 def _config_invalid(detail: str, *, hint: str = "") -> AdapterError:
     return AdapterError(
-        f"The open-files SSH connection is not configured correctly: {detail}",
+        f"The open-files helper connection is not configured correctly: {detail}",
         code="unraid_open_files_config_invalid",
-        hint=hint
-        or "Check the SSH host, user, port, private key and host key of the Unraid integration; see docs/setup/unraid.md.",
+        hint=hint or f"{_TOKEN_HINT} {_URL_HINT}",
     )
 
 
-def _host_from_url(value: Any) -> str:
-    if not isinstance(value, str) or not value.strip():
-        return ""
-    text = value.strip()
-    try:
-        parsed = urlsplit(text if "://" in text else f"//{text}")
-    except ValueError:
-        return ""
-    return parsed.hostname or ""
-
-
-def _validated_host(value: Any) -> str:
+def _validated_hostname(value: Any, what: str) -> str:
+    """A plain hostname or IP address, with no URL or shell punctuation."""
     if not isinstance(value, str) or not value:
-        raise _config_invalid("the SSH host is missing. Set SSH host or a URL with a host.")
+        raise _config_invalid(f"{what} is missing or names no host.", hint=_URL_HINT)
     host = value
     if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in host):
-        raise _config_invalid("the SSH host must not contain whitespace or control characters.")
+        raise _config_invalid(f"{what} must not contain whitespace or control characters.", hint=_URL_HINT)
     if host.startswith("-"):
-        raise _config_invalid("the SSH host must not start with '-'.")
+        raise _config_invalid(f"{what} must be a plain hostname or IP address.", hint=_URL_HINT)
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     if ":" in host:
         try:
             parsed = ipaddress.ip_address(host)
         except ValueError as error:
-            raise _config_invalid("the SSH host must be a plain hostname or IP address, not host:port.") from error
+            raise _config_invalid(f"{what} must be a plain hostname or IP address, not host:port.", hint=_URL_HINT) from error
         if not isinstance(parsed, ipaddress.IPv6Address):
-            raise _config_invalid("the SSH host must be a plain hostname or IP address.")
+            raise _config_invalid(f"{what} must be a plain hostname or IP address.", hint=_URL_HINT)
         return str(parsed)
     if len(host) > 253 or host.startswith(".") or ".." in host or "@" in host or "/" in host:
-        raise _config_invalid("the SSH host must be a plain hostname or IP address.")
-    if any(not _HOST_LABEL_RE.match(label) for label in host.split(".")):
-        raise _config_invalid("the SSH host must be a plain hostname or IP address without shell characters.")
+        raise _config_invalid(f"{what} must be a plain hostname or IP address.", hint=_URL_HINT)
+    if any(not _PLAIN_HOST_LABEL_RE.match(label) for label in host.split(".")):
+        raise _config_invalid(
+            f"{what} must be a plain hostname or IP address without URL or shell characters.",
+            hint=_URL_HINT,
+        )
     return host
 
 
-def _validated_user(value: Any) -> str:
-    if not isinstance(value, str) or not value:
-        raise _config_invalid("the SSH user is missing.")
-    if value.startswith("-") or not _USER_RE.match(value):
-        raise _config_invalid("the SSH user may only contain letters, digits, '.', '_' and '-'.")
-    return value
+def _url_host(host: str) -> str:
+    return f"[{host}]" if ":" in host else host
 
 
-def _validated_port(value: Any) -> int:
-    if value in (None, ""):
-        return 22
-    if isinstance(value, bool):
-        raise _config_invalid("the SSH port must be a whole number from 1 to 65535.")
-    port: int
-    if isinstance(value, int):
-        port = value
-    elif isinstance(value, float):
-        if not value.is_integer():
-            raise _config_invalid("the SSH port must be a whole number from 1 to 65535.")
-        port = int(value)
-    elif isinstance(value, str) and value.strip().isdigit():
-        port = int(value.strip())
-    else:
-        raise _config_invalid("the SSH port must be a whole number from 1 to 65535.")
-    if not 1 <= port <= 65535:
-        raise _config_invalid("the SSH port must be a whole number from 1 to 65535.")
-    return port
+def _validated_url_base(
+    value: Any,
+    *,
+    what: str,
+    require_https: bool,
+    fixed_port: int | None = None,
+) -> str:
+    """Parse one base URL and return ``https://<host>:<port>``.
 
-
-def _validated_secret(config: dict[str, Any], name: str, what: str) -> str:
-    value = config.get(name)
-    if not isinstance(value, str) or not value.strip():
-        raise _config_invalid(f"{what} is missing.")
-    if "\x00" in value:
-        raise _config_invalid(f"{what} contains a NUL character.")
-    return value
-
-
-def _known_hosts_line(value: Any, host: str, port: int) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise _config_invalid("the SSH host key is missing.")
-    line = value.strip()
-    if any(character in "\r\n" or ord(character) < 32 or ord(character) == 127 for character in line):
-        raise _config_invalid("the SSH host key must be one known_hosts line with no line breaks.")
-    tokens = line.split()
-    if tokens and tokens[0].startswith(_OPENSSH_KEY_PREFIXES):
-        pattern = f"[{host}]:{port}" if port != 22 else host
-        line = f"{pattern} {line}"
-        tokens = line.split()
-    if len(tokens) < 3 or not tokens[1].startswith(_OPENSSH_KEY_PREFIXES):
-        raise _config_invalid(
-            "the SSH host key must be one known_hosts line (host, key type and key) or a bare public key line."
-        )
-    return line
-
-
-def validate_config(config: dict[str, Any]) -> SshConfig:
-    """Validate the transport fields before anything is spawned.
-
-    Refuses missing, malformed or option-like values so no config text can
-    become an extra ssh option, a shell fragment or a second destination.
+    The URL may not carry userinfo, a path beyond ``/``, a query or a fragment.
+    The open-files helper itself is HTTPS only; the integration URL may be
+    http or https because only its host is used for the derived helper URL.
+    An explicit port must be 1..65535; a missing one becomes the plugin's
+    default port 8443.
     """
+    if not isinstance(value, str) or not value.strip():
+        raise _config_invalid(f"{what} is missing.", hint=_URL_HINT)
+    text = value.strip()
+    if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in text):
+        raise _config_invalid(f"{what} must not contain whitespace or control characters.", hint=_URL_HINT)
+    if "?" in text or "#" in text:
+        raise _config_invalid(f"{what} must not include a query or fragment.", hint=_URL_HINT)
+    try:
+        parsed = urlsplit(text)
+    except ValueError as error:
+        raise _config_invalid(f"{what} is not a valid URL.", hint=_URL_HINT) from error
+    scheme = parsed.scheme.lower()
+    if require_https:
+        if scheme == "http":
+            raise _config_invalid(f"{what} must use https://, not http://.", hint=_HTTPS_HINT)
+        if scheme != "https":
+            raise _config_invalid(f"{what} must start with https://.", hint=_HTTPS_HINT)
+    elif scheme not in ("http", "https"):
+        raise _config_invalid(f"{what} must start with http:// or https://.", hint=_URL_HINT)
+    if not parsed.netloc:
+        raise _config_invalid(f"{what} must include a host.", hint=_URL_HINT)
+    if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise _config_invalid(f"{what} must not include a user name or password.", hint=_URL_HINT)
+    if parsed.path not in ("", "/"):
+        raise _config_invalid(f"{what} must not include a path.", hint=_URL_HINT)
+    host = _validated_hostname(parsed.hostname, what)
+    try:
+        port = parsed.port
+    except ValueError as error:
+        raise _config_invalid(f"the port of {what} must be a whole number from 1 to 65535.", hint=_URL_HINT) from error
+    if port is not None and not 1 <= port <= 65535:
+        raise _config_invalid(f"the port of {what} must be a whole number from 1 to 65535.", hint=_URL_HINT)
+    if fixed_port is not None:
+        port = fixed_port
+    elif port is None:
+        port = DEFAULT_OPEN_FILES_PORT
+    return f"https://{_url_host(host)}:{port}"
+
+
+def _validated_token(config: dict[str, Any]) -> str:
+    value = config.get("open_files_token")
+    if value is None or value == "":
+        raise _config_invalid("the open-files helper token is missing.", hint=_TOKEN_HINT)
+    if not isinstance(value, str):
+        raise _config_invalid("the open-files helper token must be text.", hint=_TOKEN_HINT)
+    token = value.strip()
+    if not token:
+        raise _config_invalid("the open-files helper token is missing.", hint=_TOKEN_HINT)
+    if len(token) > 512:
+        raise _config_invalid("the open-files helper token is longer than 512 characters.", hint=_TOKEN_HINT)
+    if _has_control_chars(token):
+        raise _config_invalid("the open-files helper token must not contain control characters or line breaks.", hint=_TOKEN_HINT)
+    return token
+
+
+def validate_config(config: dict[str, Any]) -> OpenFilesConfig:
+    """Validate the transport fields before any request is sent."""
     if not isinstance(config, dict):
         raise _config_invalid("the connection has no configuration to read.")
-    explicit_host = config.get("ssh_host")
-    if explicit_host not in (None, ""):
-        host = _validated_host(explicit_host)
-    else:
-        url_host = _host_from_url(config.get("url"))
-        if not url_host:
-            raise _config_invalid("the SSH host is missing. Set SSH host or a URL with a host.")
-        host = _validated_host(url_host)
-    user = _validated_user(config.get("ssh_user"))
-    port = _validated_port(config.get("ssh_port"))
-    private_key = _validated_secret(config, "ssh_private_key", "the SSH private key")
-    host_key = _known_hosts_line(config.get("ssh_host_key"), host, port)
-    return SshConfig(host=host, user=user, port=port, private_key=private_key, host_key=host_key)
-
-
-def build_ssh_argv(settings: SshConfig, *, key_path: str, known_hosts_path: str) -> list[str]:
-    """The fixed ssh argument array for one open-files call.
-
-    Every element is a constant, a path we created or a value validated by
-    :func:`validate_config`. No shell is used and no caller-supplied extra
-    argument can enter this list.
-    """
-    return [
-        SSH_BINARY,
-        "-o", "BatchMode=yes",
-        "-o", "IdentitiesOnly=yes",
-        "-o", "StrictHostKeyChecking=yes",
-        "-o", f"ConnectTimeout={SSH_CONNECT_TIMEOUT_SECONDS}",
-        "-i", key_path,
-        "-o", f"UserKnownHostsFile={known_hosts_path}",
-        "-o", "GlobalKnownHostsFile=/dev/null",
-        "-o", "PreferredAuthentications=publickey",
-        "-o", "PasswordAuthentication=no",
-        "-o", "KbdInteractiveAuthentication=no",
-        "-T",
-        "-p", str(settings.port),
-        f"{settings.user}@{settings.host}",
-        FORCED_COMMAND,
-    ]
-
-
-def build_ssh_command(config: dict[str, Any], *, key_path: str, known_hosts_path: str) -> list[str]:
-    """Validate the config and return the argument array without spawning anything."""
-    return build_ssh_argv(validate_config(config), key_path=key_path, known_hosts_path=known_hosts_path)
-
-
-def _write_secret_file(content: str, paths: list[str]) -> str:
-    fd, path = tempfile.mkstemp(prefix="unraid-open-files-", suffix=".tmp")
-    paths.append(path)
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(content)
-    except BaseException:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        raise
-    return path
-
-
-async def _spawn(argv: list[str]) -> Any:
-    try:
-        return await asyncio.create_subprocess_exec(
-            *argv,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+    explicit_url = config.get("open_files_url")
+    if explicit_url is not None and not (isinstance(explicit_url, str) and not explicit_url.strip()):
+        base_url = _validated_url_base(
+            explicit_url, what="the open-files helper URL", require_https=True,
         )
-    except (OSError, NotImplementedError) as error:
-        logger.warning("unraid open-files transport failed: spawn_failed")
-        raise AdapterError(
-            "The SSH client for the open-files helper could not be started.",
-            code="unraid_open_files_unavailable",
-            hint="Check that openssh-client is installed in the app image and that temporary key files can be created.",
-        ) from error
+    else:
+        base_url = _validated_url_base(
+            config.get("url"), what="the Unraid URL", require_https=False,
+            fixed_port=DEFAULT_OPEN_FILES_PORT,
+        )
+    token = _validated_token(config)
+    return OpenFilesConfig(base_url=base_url, token=token)
 
 
-def _kill(process: Any) -> None:
-    if getattr(process, "returncode", None) is not None:
-        return
-    try:
-        process.kill()
-    except ProcessLookupError:
-        pass
+def endpoint_url(settings: OpenFilesConfig) -> str:
+    """The exact open-files endpoint for the validated connection."""
+    return f"{settings.base_url}/open-files.php"
 
 
-async def _kill_process(process: Any) -> None:
-    _kill(process)
-    wait = getattr(process, "wait", None)
-    if wait is None:
-        return
-    try:
-        await asyncio.wait_for(wait(), _KILL_WAIT_SECONDS)
-    except (TimeoutError, ProcessLookupError):
-        pass
+def request_headers(settings: OpenFilesConfig) -> dict[str, str]:
+    """The headers sent to the plugin listener, including its token."""
+    return {"X-Homelab-Ops-Token": settings.token, "Accept": "application/json"}
 
 
-async def _read_bounded(process: Any, stream: Any) -> tuple[bytes, bool]:
-    if stream is None:
-        return b"", False
-    chunks = bytearray()
-    while True:
-        chunk = await stream.read(_READ_CHUNK_BYTES)
-        if not chunk:
-            return bytes(chunks), False
-        chunks.extend(chunk)
-        if len(chunks) > MAX_OUTPUT_BYTES:
-            _kill(process)
-            return bytes(chunks), True
+def _unauthorized() -> AdapterError:
+    return AdapterError(
+        "The Unraid open-files helper refused the token.",
+        code="open_files_unauthorized",
+        hint=(
+            "Paste the current token from /boot/config/plugins/homelab-ops/token on the Unraid host. "
+            "A TLS trust problem shows up as a connection error when verification is on."
+        ),
+    )
 
 
-async def _collect(process: Any) -> tuple[bytes, bytes, bool]:
-    out_task = asyncio.create_task(_read_bounded(process, getattr(process, "stdout", None)))
-    err_task = asyncio.create_task(_read_bounded(process, getattr(process, "stderr", None)))
-    try:
-        (stdout, out_over), (stderr, err_over) = await asyncio.gather(out_task, err_task)
-    except BaseException:
-        out_task.cancel()
-        err_task.cancel()
-        raise
-    return stdout, stderr, out_over or err_over
+def _plugin_missing() -> AdapterError:
+    return AdapterError(
+        "The homelab-ops Unraid plugin is not installed or not running on that host.",
+        code="open_files_plugin_missing",
+        hint="Install deploy/unraid/homelab-ops.plg on the Unraid host and check /etc/rc.d/rc.homelab-ops status.",
+    )
 
 
-async def _run_ssh(argv: list[str]) -> tuple[bytes, bytes, int, bool]:
-    process = await _spawn(argv)
+def _http_error(status: int) -> AdapterError:
+    return AdapterError(
+        f"The Unraid open-files helper answered with HTTP {status}.",
+        code="open_files_http_error",
+        hint="Check the open-files helper URL and the Unraid system log; see docs/setup/unraid.md.",
+    )
 
-    async def finish() -> tuple[bytes, bytes, int, bool]:
-        stdout, stderr, overflow = await _collect(process)
-        code = await process.wait()
-        if code is None:
-            code = process.returncode
-        if not isinstance(code, int):
-            code = 1
-        return stdout, stderr, code, overflow
 
-    try:
-        return await asyncio.wait_for(finish(), SSH_TIMEOUT_SECONDS)
-    except TimeoutError:
-        await _kill_process(process)
-        logger.warning("unraid open-files transport failed: timeout")
-        raise AdapterError(
-            f"The Unraid open-files helper did not answer within {SSH_TIMEOUT_SECONDS:g} seconds.",
-            code="unraid_open_files_timeout",
-            hint=(
-                "Check that the host is reachable, the forced SSH command is installed and the key is "
-                "accepted; see docs/setup/unraid.md."
-            ),
-        ) from None
-    except OSError as error:
-        await _kill_process(process)
-        logger.warning("unraid open-files transport failed: io_error")
-        raise AdapterError(
-            "The SSH client for the open-files helper stopped unexpectedly.",
-            code="unraid_open_files_unavailable",
-            hint="Check that the host is reachable and the forced SSH command is installed; see docs/setup/unraid.md.",
-        ) from error
+def _timeout_error() -> AdapterError:
+    return AdapterError(
+        f"The Unraid open-files helper did not answer within {OPEN_FILES_TIMEOUT_SECONDS:g} seconds.",
+        code="open_files_timeout",
+        hint=(
+            "Check that the host is reachable, the homelab-ops Unraid plugin is running and the "
+            "HTTPS listener on port 8443 is open; a TLS trust problem shows up as a connection "
+            "error when verification is on; see docs/setup/unraid.md."
+        ),
+    )
+
+
+def _unavailable_error() -> AdapterError:
+    return AdapterError(
+        "The Unraid open-files helper could not be reached.",
+        code="unraid_open_files_unavailable",
+        hint=(
+            "Check that the host is reachable, the homelab-ops Unraid plugin is running and the "
+            "HTTPS listener on port 8443 is open. If the Unraid certificate is self-signed, trust "
+            "it or leave Ignore TLS errors on (insecure); a TLS trust problem shows up as a "
+            "connection error when verification is on; see docs/setup/unraid.md."
+        ),
+    )
+
+
+def _tls_error() -> AdapterError:
+    return AdapterError(
+        "The Unraid open-files helper TLS certificate could not be verified.",
+        code="open_files_tls",
+        hint=_TLS_HINT,
+    )
+
+
+def _caused_by_tls(error: BaseException) -> bool:
+    """True when a connection failure was caused by certificate/TLS trust."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, ssl.SSLError):
+            return True
+        lowered = str(current).lower()
+        if any(marker in lowered for marker in (
+            "certificate verify failed",
+            "certificate is not trusted",
+            "unknown ca",
+            "hostname mismatch",
+            "self-signed certificate",
+        )):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
 
 
 async def snapshot(config: dict[str, Any], ctx: Context) -> OpenFiles:
     """Read the current open-files snapshot for one Unraid connection.
 
     This is the single entry point the ``open_files`` widget calls. Config is
-    validated before anything spawns; the private key and the expected host
-    key live only in short-lived 0600 files removed in ``finally``.
+    validated before any request; the token travels only in the request
+    header and is never logged.
     """
-    _ = ctx
     try:
         settings = validate_config(config)
     except AdapterError:
-        logger.warning("unraid open-files transport failed: config_invalid")
+        logger.warning("unraid open-files request failed: config_invalid")
         raise
-    paths: list[str] = []
+    url = endpoint_url(settings)
+    headers = request_headers(settings)
     try:
-        try:
-            key_path = _write_secret_file(settings.private_key, paths)
-            known_hosts_path = _write_secret_file(settings.host_key + "\n", paths)
-        except OSError as error:
-            logger.warning("unraid open-files transport failed: temp_file_error")
-            raise AdapterError(
-                "The open-files helper key files could not be prepared.",
-                code="unraid_open_files_unavailable",
-                hint="Check that the app's temporary directory is writable; see docs/setup/unraid.md.",
-            ) from error
-        argv = build_ssh_argv(settings, key_path=key_path, known_hosts_path=known_hosts_path)
-        stdout, stderr, returncode, overflow = await _run_ssh(argv)
-        if overflow:
-            logger.warning("unraid open-files transport failed: output_too_large")
+        response = await ctx.request(
+            "GET", url, headers=headers, timeout=OPEN_FILES_TIMEOUT_SECONDS,
+            verify=not config.get("insecure", True), auth_errors=False,
+        )
+    except AuthFailed as error:
+        logger.warning("unraid open-files request failed: unauthorized")
+        raise _unauthorized() from error
+    except Unreachable as error:
+        if isinstance(error.__cause__, (httpx.TimeoutException, TimeoutError)):
+            logger.warning("unraid open-files request failed: timeout")
+            raise _timeout_error() from error
+        if _caused_by_tls(error):
+            logger.warning("unraid open-files request failed: tls")
+            raise _tls_error() from error
+        logger.warning("unraid open-files request failed: unreachable")
+        raise _unavailable_error() from error
+    except (httpx.TimeoutException, TimeoutError) as error:
+        logger.warning("unraid open-files request failed: timeout")
+        raise _timeout_error() from error
+    except httpx.HTTPError as error:
+        if isinstance(error, httpx.TimeoutException):
+            logger.warning("unraid open-files request failed: timeout")
+            raise _timeout_error() from error
+        if _caused_by_tls(error):
+            logger.warning("unraid open-files request failed: tls")
+            raise _tls_error() from error
+        logger.warning("unraid open-files request failed: unreachable")
+        raise _unavailable_error() from error
+
+    status = response.status_code
+    if status == 200:
+        raw = response.content
+        if len(raw) > MAX_OUTPUT_BYTES:
+            logger.warning("unraid open-files request failed: output_too_large")
             raise _too_large(f"output exceeds {MAX_OUTPUT_BYTES} bytes.")
         try:
-            return parse_command_result(stdout, stderr, returncode)
+            return parse_output(response.text)
         except AdapterError as error:
-            logger.warning("unraid open-files helper failed: %s", error.code)
+            logger.warning("unraid open-files response failed: %s", error.code)
             raise
-    finally:
-        for path in paths:
-            try:
-                os.unlink(path)
-            except FileNotFoundError:
-                pass
-
-
-def parse_command_result(
-    stdout: Any,
-    stderr: Any,
-    returncode: int,
-    *,
-    max_bytes: int = MAX_OUTPUT_BYTES,
-) -> OpenFiles:
-    """Validate the result shape the SSH transport hands over.
-
-    The transport owns spawning ssh and enforcing :data:`SSH_TIMEOUT_SECONDS`
-    and :data:`MAX_OUTPUT_BYTES`. It passes the raw ``stdout``/``stderr``
-    (bytes or str) and the exit status here; a non-zero exit or an empty
-    answer with diagnostics is an :class:`AdapterError`, never an empty
-    healthy list.
-    """
-    out_text = _to_text(stdout, "stdout", max_bytes)
-    err_text = _to_text(stderr, "stderr", max_bytes)
-    if returncode != 0:
-        detail = _bounded_stderr(err_text) or f"exit status {returncode}"
-        lower = detail.lower()
-        if "permission denied" in lower:
-            hint = (
-                "The restricted Unraid account cannot read /proc; run the helper as an account "
-                "permitted to read /proc/<pid>/fd, still restricted to the forced command."
-            )
-        else:
-            hint = "Check that the forced SSH command is installed and runnable on the Unraid host."
-        raise _command_failed(f"exit status {returncode}: {detail}", hint=hint)
-    if not out_text.strip():
-        detail = _bounded_stderr(err_text)
-        if detail:
-            raise _command_failed(f"the helper returned no JSON ({detail})")
-        raise _invalid("the helper returned no output.")
-    return parse_output(out_text)
+    if status in (401, 403):
+        logger.warning("unraid open-files request failed: unauthorized")
+        raise _unauthorized()
+    if status == 404:
+        logger.warning("unraid open-files request failed: plugin_missing")
+        raise _plugin_missing()
+    logger.warning("unraid open-files request failed: http_error")
+    raise _http_error(status)

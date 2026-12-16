@@ -224,11 +224,8 @@ class UnraidAdapter(Adapter):
         Field("url", "URL", type="url", required=True, placeholder="https://tower.local"),
         Field("api_key", "API key", type="password", secret=True, required=True, help="Settings > Management Access > API Keys"),
         Field("insecure", "Ignore TLS errors", type="bool", default=True),
-        Field("ssh_host", "SSH host", help="The Unraid host to reach for open files. Defaults to the host in the URL."),
-        Field("ssh_user", "SSH user", help="The restricted account whose authorized_keys forces the open-files helper; it never gets a shell."),
-        Field("ssh_port", "SSH port", type="number", default=22, help="SSH port of the Unraid host. 22 unless changed."),
-        Field("ssh_private_key", "SSH private key", type="password", secret=True, help="PEM private key of the dedicated key allowed in authorized_keys. Stored encrypted and never shown."),
-        Field("ssh_host_key", "SSH host key", type="password", secret=True, help="One verified known_hosts line for this host, as printed by ssh-keyscan. Stored encrypted and never shown."),
+        Field("open_files_url", "Open-files helper URL", type="url", help="Base URL of the Unraid homelab-ops plugin listener, e.g. https://tower:8443. Empty uses the host from URL on port 8443."),
+        Field("open_files_token", "Open-files helper token", type="password", secret=True, help="Token from /boot/config/plugins/homelab-ops/token on the Unraid host. Stored encrypted and never shown."),
     )
     widgets = (
         WidgetType(kind="system", label="System", description="CPU, memory, array usage and uptime.", renderer="stats", default_size=(4, 2), refresh_seconds=20, metrics=("cpu", "memory")),

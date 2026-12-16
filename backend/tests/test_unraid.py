@@ -287,58 +287,53 @@ def test_open_files_widget_is_declared_as_an_unshareable_list() -> None:
     assert "shared" in widget.description.lower() or "kiosk" in widget.description.lower()
 
 
-def test_ssh_transport_fields_and_secret_marking() -> None:
+def test_open_files_helper_fields_and_secret_marking() -> None:
     fields = {field.name: field for field in get_adapter("unraid").fields}
     assert fields["url"].required and fields["url"].type == "url"
     assert fields["api_key"].required and fields["api_key"].secret and fields["api_key"].type == "password"
-    assert fields["ssh_host"].secret is False
-    assert fields["ssh_user"].secret is False
-    assert fields["ssh_port"].type == "number" and fields["ssh_port"].default == 22
-    for name in ("ssh_private_key", "ssh_host_key"):
-        field = fields[name]
-        assert field.type == "password", name
-        assert field.secret is True, name
-        assert field.label and field.help, name
+    url = fields["open_files_url"]
+    assert url.type == "url" and url.secret is False and url.required is False
+    assert url.label == "Open-files helper URL"
+    assert "8443" in url.help
+    token = fields["open_files_token"]
+    assert token.type == "password" and token.secret is True and token.required is False
+    assert token.label == "Open-files helper token"
+    assert "/boot/config/plugins/homelab-ops/token" in token.help
+    for removed in ("ssh_host", "ssh_user", "ssh_port", "ssh_private_key", "ssh_host_key"):
+        assert removed not in fields, removed
 
 
-def test_ssh_key_material_is_encrypted_masked_and_never_exported_in_clear(data_dir: Path) -> None:
+def test_open_files_token_is_encrypted_masked_and_never_exported_in_clear(data_dir: Path) -> None:
     from app.crypto import is_encrypted
     from app.models import Integration
     from app.services.integrations import export_config, public_config, resolve_config, store_config
 
-    private_key = "-----BEGIN OPENSSH PRIVATE KEY-----\nexample-private-material\n-----END OPENSSH PRIVATE KEY-----\n"
-    host_key = "tower.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkey"
+    token = "example-open-files-token-material"
     stored = store_config("unraid", {
         "url": URL,
         "api_key": "graphql-api-key",
-        "ssh_user": "nexdeck-open-files",
-        "ssh_port": 2222,
-        "ssh_private_key": private_key,
-        "ssh_host_key": host_key,
+        "open_files_url": "https://tower:8443",
+        "open_files_token": token,
     })
-    assert stored["ssh_user"] == "nexdeck-open-files"
-    assert stored["ssh_port"] == 2222.0
-    for name in ("api_key", "ssh_private_key", "ssh_host_key"):
-        assert stored[name] != private_key and stored[name] != host_key
+    assert stored["open_files_url"] == "https://tower:8443"
+    for name in ("api_key", "open_files_token"):
         assert is_encrypted(stored[name]), name
+    assert stored["open_files_token"] != token
+    assert token not in str(stored["open_files_token"])
 
     row = Integration(kind="unraid", name="Unraid", config=stored)
     resolved = resolve_config(row)
-    assert resolved["ssh_private_key"] == private_key
-    assert resolved["ssh_host_key"] == host_key
+    assert resolved["open_files_token"] == token
 
     public = public_config(row)
-    assert public["ssh_private_key"] == "********"
-    assert public["ssh_host_key"] == "********"
+    assert public["open_files_token"] == "********"
     assert public["api_key"] == "********"
-    assert public["ssh_user"] == "nexdeck-open-files"
+    assert public["open_files_url"] == "https://tower:8443"
 
     exported = export_config(row)
-    assert exported["ssh_private_key"].startswith("${NEXDECK_UNRAID_")
-    assert exported["ssh_host_key"].startswith("${NEXDECK_UNRAID_")
-    assert "PRIVATE KEY" not in str(exported)
-    assert "AAAAC3NzaC1lZDI1NTE5" not in str(exported)
-    assert exported["ssh_user"] == "nexdeck-open-files"
+    assert exported["open_files_token"].startswith("${NEXDECK_UNRAID_")
+    assert token not in str(exported)
+    assert exported["open_files_url"] == "https://tower:8443"
 
 
 @respx.mock
@@ -390,12 +385,13 @@ async def test_open_files_fetch_marks_a_stale_snapshot(ctx: Context, monkeypatch
 
 
 @respx.mock
-async def test_open_files_without_ssh_config_raises_instead_of_an_empty_healthy_list(ctx: Context) -> None:
+async def test_open_files_without_helper_token_raises_instead_of_an_empty_healthy_list(ctx: Context) -> None:
     with pytest.raises(AdapterError) as refused:
         await get_adapter("unraid").fetch("open_files", CONFIG, {}, ctx)
     assert refused.value.code == "unraid_open_files_config_invalid"
-    assert "ssh" in refused.value.message.lower()
-    assert "unraid.md" in refused.value.hint
+    assert "token" in refused.value.message.lower()
+    assert "/boot/config/plugins/homelab-ops/token" in refused.value.hint
+    assert "ssh" not in refused.value.message.lower()
 
 
 @respx.mock
@@ -404,14 +400,14 @@ async def test_open_files_transport_failure_raises_instead_of_an_empty_healthy_l
 ) -> None:
     async def broken_transport(config: dict[str, Any], context: Context) -> unraid_open_files.OpenFiles:
         raise AdapterError(
-            "The Unraid open-files helper failed: exit status 1: permission denied",
-            code="unraid_open_files_command_failed",
+            "The Unraid open-files helper did not answer within 10 seconds.",
+            code="open_files_timeout",
         )
 
     monkeypatch.setattr(unraid_open_files, "snapshot", broken_transport)
     with pytest.raises(AdapterError) as refused:
         await get_adapter("unraid").fetch("open_files", CONFIG, {}, ctx)
-    assert refused.value.code == "unraid_open_files_command_failed"
+    assert refused.value.code == "open_files_timeout"
 
 
 def test_open_files_demo_uses_only_synthetic_mnt_user_paths() -> None:
