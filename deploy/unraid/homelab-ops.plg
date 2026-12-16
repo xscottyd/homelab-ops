@@ -1,0 +1,904 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name "homelab-ops">
+<!ENTITY author "xscottyd">
+<!ENTITY version "2026.12.16">
+<!ENTITY launch "Settings/homelab-ops">
+<!ENTITY pluginURL "https://raw.githubusercontent.com/xscottyd/homelab-ops/feat/homelab-ops/deploy/unraid/homelab-ops.plg">
+<!ENTITY project "https://github.com/xscottyd/homelab-ops">
+<!ENTITY readme "https://github.com/xscottyd/homelab-ops">
+]>
+<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="tower" min="6.12.0" pluginURL="&pluginURL;" project="&project;" readme="&readme;">
+<CHANGES>
+### 2026.12.16
+- Initial release: read-only open-files endpoint behind an nginx TLS server block on port 8443, proxying only `/open-files.php` to the PHP built-in server on loopback `127.0.0.1:8099` (replaces the SSH forced-command helper).
+- Installs `/usr/local/emhttp/plugins/homelab-ops/open-files.php`, `/usr/local/emhttp/plugins/homelab-ops/router.php` and `/etc/rc.d/rc.homelab-ops`, and generates `/etc/nginx/conf.d/homelab-ops.conf` using Unraid's webGUI TLS certificate.
+- Install script creates `/boot/config/plugins/homelab-ops`, generates a token on first install (mode 0600) and writes the default HTTPS port 8443 to `https_port` when missing; no broken nginx config is written if no usable certificate is found.
+</CHANGES>
+<FILE Name="/usr/local/emhttp/plugins/homelab-ops/open-files.php">
+<INLINE><![CDATA[<?php
+// Read-only open-files inventory for Unraid, served by the PHP built-in server.
+// The X-Homelab-Ops-Token header is checked on every request against
+// /boot/config/plugins/homelab-ops/token. This file only lists /proc/<pid>/fd
+// symlinks and optionally asks smbstatus for SMB user/lock metadata.
+
+error_reporting(0);
+@ini_set('display_errors', '0');
+
+const HOMELAB_OPS_USER_ROOT = '/mnt/user/';
+const HOMELAB_OPS_MAX_PATH = 4096;
+const HOMELAB_OPS_MAX_FILES = 200;
+const HOMELAB_OPS_MAX_TEXT = 256;
+const HOMELAB_OPS_MAX_SMBSTATUS = 1000000;
+const HOMELAB_OPS_TOKEN_FILE = '/boot/config/plugins/homelab-ops/token';
+
+function homelab_ops_json_response($status, $payload)
+{
+    http_response_code($status);
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    $flags = JSON_UNESCAPED_SLASHES;
+    if (defined('JSON_INVALID_UTF8_SUBSTITUTE')) {
+        $flags |= JSON_INVALID_UTF8_SUBSTITUTE;
+    }
+    $body = json_encode($payload, $flags);
+    if ($body === false) {
+        $body = '{"error":"encode_failed"}';
+    }
+    echo $body . "\n";
+    exit;
+}
+
+function homelab_ops_is_digits($value)
+{
+    return is_string($value) && $value !== ''
+        && strspn($value, '0123456789') === strlen($value);
+}
+
+function homelab_ops_clean_text($value, $limit = HOMELAB_OPS_MAX_TEXT)
+{
+    if (!is_string($value)) {
+        return null;
+    }
+    $text = trim($value);
+    if ($text === '') {
+        return null;
+    }
+    if (strlen($text) > $limit) {
+        $text = substr($text, 0, $limit);
+    }
+    $clean = '';
+    $length = strlen($text);
+    for ($i = 0; $i < $length; $i++) {
+        $ord = ord($text[$i]);
+        if ($ord >= 32 && $ord !== 127) {
+            $clean .= $text[$i];
+        }
+    }
+    return $clean === '' ? null : $clean;
+}
+
+function homelab_ops_is_reportable_path($path)
+{
+    if (!is_string($path)) {
+        return false;
+    }
+    if (strncmp($path, HOMELAB_OPS_USER_ROOT, strlen(HOMELAB_OPS_USER_ROOT)) !== 0) {
+        return false;
+    }
+    $length = strlen($path);
+    if ($length > HOMELAB_OPS_MAX_PATH) {
+        return false;
+    }
+    if (substr($path, -10) === ' (deleted)') {
+        return false;
+    }
+    for ($i = 0; $i < $length; $i++) {
+        $ord = ord($path[$i]);
+        if ($ord < 32 || $ord === 127) {
+            return false;
+        }
+    }
+    $rest = substr($path, strlen(HOMELAB_OPS_USER_ROOT));
+    if ($rest === false || $rest === '') {
+        return false;
+    }
+    $parts = explode('/', $rest);
+    foreach ($parts as $part) {
+        if ($part === '' || $part === '.' || $part === '..') {
+            return false;
+        }
+    }
+    return true;
+}
+
+function homelab_ops_share_of($path)
+{
+    if (!homelab_ops_is_reportable_path($path)) {
+        return null;
+    }
+    $rest = substr($path, strlen(HOMELAB_OPS_USER_ROOT));
+    $slash = strpos($rest, '/');
+    if ($slash === false) {
+        return null;
+    }
+    $share = substr($rest, 0, $slash);
+    $tail = substr($rest, $slash + 1);
+    if ($tail === false || $tail === '') {
+        return null;
+    }
+    if ($share === '' || $share === '.' || $share === '..') {
+        return null;
+    }
+    if (homelab_ops_clean_text($share) === null) {
+        return null;
+    }
+    return $share;
+}
+
+function homelab_ops_split_lines($text)
+{
+    $text = substr($text, 0, HOMELAB_OPS_MAX_SMBSTATUS);
+    $lines = preg_split('/\r\n|\r|\n/', $text);
+    return $lines === false ? array() : $lines;
+}
+
+function homelab_ops_parse_smbstatus_brief($text)
+{
+    $users = array();
+    if (!is_string($text) || $text === '') {
+        return $users;
+    }
+    foreach (homelab_ops_split_lines($text) as $line) {
+        $trimmed = trim($line);
+        if ($trimmed === '') {
+            continue;
+        }
+        $parts = preg_split('/\s+/', $trimmed);
+        if ($parts === false || count($parts) < 2) {
+            continue;
+        }
+        if (!homelab_ops_is_digits($parts[0])) {
+            continue;
+        }
+        $pid = (int) $parts[0];
+        if ($pid <= 0) {
+            continue;
+        }
+        $user = homelab_ops_clean_text($parts[1]);
+        if ($user !== null && $user !== '-') {
+            $users[$pid] = $user;
+        }
+    }
+    return $users;
+}
+
+function homelab_ops_parse_smbstatus_locks($text)
+{
+    $modes = array();
+    if (!is_string($text) || $text === '') {
+        return $modes;
+    }
+    $map = array('RDONLY' => 'r', 'WRONLY' => 'w', 'RDWR' => 'rw');
+    foreach (homelab_ops_split_lines($text) as $line) {
+        $trimmed = trim($line);
+        if ($trimmed === '') {
+            continue;
+        }
+        $parts = preg_split('/\s+/', $trimmed);
+        if ($parts === false || count($parts) < 1) {
+            continue;
+        }
+        if (!homelab_ops_is_digits($parts[0])) {
+            continue;
+        }
+        $pid = (int) $parts[0];
+        if ($pid <= 0) {
+            continue;
+        }
+        $count = count($parts);
+        $end = $count < 8 ? $count : 8;
+        for ($i = 1; $i < $end; $i++) {
+            $token = ltrim($parts[$i], '-');
+            $token = strtoupper($token);
+            if (isset($map[$token])) {
+                $modes[$pid] = $map[$token];
+                break;
+            }
+        }
+    }
+    return $modes;
+}
+
+function homelab_ops_read_smbstatus()
+{
+    $users = array();
+    $modes = array();
+    if (!function_exists('shell_exec')) {
+        return array($users, $modes);
+    }
+    $brief = @shell_exec('timeout 2 smbstatus -b 2>/dev/null');
+    if (is_string($brief) && $brief !== '') {
+        $users = homelab_ops_parse_smbstatus_brief($brief);
+    }
+    $locks = @shell_exec('timeout 2 smbstatus -L 2>/dev/null');
+    if (is_string($locks) && $locks !== '') {
+        $modes = homelab_ops_parse_smbstatus_locks($locks);
+    }
+    return array($users, $modes);
+}
+
+function homelab_ops_read_comm($pidDir)
+{
+    $commPath = '/proc/' . $pidDir . '/comm';
+    $raw = @file_get_contents($commPath);
+    if (!is_string($raw)) {
+        return null;
+    }
+    return homelab_ops_clean_text($raw);
+}
+
+function homelab_ops_scan_proc()
+{
+    $names = @scandir('/proc');
+    if ($names === false) {
+        return null;
+    }
+    $records = array();
+    foreach ($names as $name) {
+        if (!homelab_ops_is_digits($name)) {
+            continue;
+        }
+        $pid = (int) $name;
+        if ($pid <= 0) {
+            continue;
+        }
+        $fdDir = '/proc/' . $name . '/fd';
+        $fds = @scandir($fdDir);
+        if ($fds === false) {
+            continue;
+        }
+        $process = homelab_ops_read_comm($name);
+        foreach ($fds as $fd) {
+            if ($fd === '.' || $fd === '..') {
+                continue;
+            }
+            $target = @readlink($fdDir . '/' . $fd);
+            if (!is_string($target)) {
+                continue;
+            }
+            if (!homelab_ops_is_reportable_path($target)) {
+                continue;
+            }
+            $records[] = array(
+                'pid' => $pid,
+                'process' => $process,
+                'path' => $target,
+            );
+        }
+    }
+    return $records;
+}
+
+function homelab_ops_compare_entries($a, $b)
+{
+    $pathCmp = strcmp($a['path'], $b['path']);
+    if ($pathCmp !== 0) {
+        return $pathCmp;
+    }
+    if ($a['pid'] !== $b['pid']) {
+        return ($a['pid'] < $b['pid']) ? -1 : 1;
+    }
+    $left = $a['process'] === null ? '' : $a['process'];
+    $right = $b['process'] === null ? '' : $b['process'];
+    return strcmp($left, $right);
+}
+
+function homelab_ops_collect_entries($records, $users, $modes, $limit = HOMELAB_OPS_MAX_FILES)
+{
+    $entries = array();
+    foreach ($records as $record) {
+        if (!is_array($record)) {
+            continue;
+        }
+        $pid = isset($record['pid']) ? $record['pid'] : null;
+        $path = isset($record['path']) ? $record['path'] : null;
+        if (!is_int($pid) || $pid <= 0) {
+            continue;
+        }
+        if (!homelab_ops_is_reportable_path($path)) {
+            continue;
+        }
+        $process = isset($record['process']) ? homelab_ops_clean_text($record['process']) : null;
+        $user = isset($users[$pid]) ? homelab_ops_clean_text($users[$pid]) : null;
+        $mode = isset($modes[$pid]) ? homelab_ops_clean_text($modes[$pid]) : null;
+        $entries[] = array(
+            'pid' => $pid,
+            'process' => $process,
+            'user' => $user,
+            'mode' => $mode,
+            'path' => $path,
+            'share' => homelab_ops_share_of($path),
+        );
+    }
+    usort($entries, 'homelab_ops_compare_entries');
+    $truncated = count($entries) > $limit;
+    if ($truncated) {
+        $entries = array_slice($entries, 0, $limit);
+    }
+    return array($entries, $truncated);
+}
+
+$method = isset($_SERVER['REQUEST_METHOD']) ? $_SERVER['REQUEST_METHOD'] : '';
+if ($method !== 'GET') {
+    homelab_ops_json_response(405, array('error' => 'method'));
+}
+
+$tokenFile = HOMELAB_OPS_TOKEN_FILE;
+if (!@is_file($tokenFile) || !@is_readable($tokenFile)) {
+    homelab_ops_json_response(503, array('error' => 'token_missing'));
+}
+$rawToken = @file_get_contents($tokenFile);
+if (!is_string($rawToken)) {
+    homelab_ops_json_response(503, array('error' => 'token_missing'));
+}
+$expected = rtrim($rawToken, "\r\n");
+if ($expected === '') {
+    homelab_ops_json_response(503, array('error' => 'token_missing'));
+}
+$provided = isset($_SERVER['HTTP_X_HOMELAB_OPS_TOKEN']) ? $_SERVER['HTTP_X_HOMELAB_OPS_TOKEN'] : '';
+if (!is_string($provided)) {
+    $provided = '';
+}
+if ($provided === '' || !hash_equals($expected, $provided)) {
+    homelab_ops_json_response(401, array('error' => 'unauthorized'));
+}
+
+$records = homelab_ops_scan_proc();
+if ($records === null) {
+    homelab_ops_json_response(500, array('error' => 'proc_unreadable'));
+}
+
+list($users, $modes) = homelab_ops_read_smbstatus();
+list($files, $truncated) = homelab_ops_collect_entries($records, $users, $modes);
+
+foreach ($files as $index => $entry) {
+    ksort($entry);
+    $files[$index] = $entry;
+}
+$payload = array(
+    'generated_at' => gmdate('Y-m-d\TH:i:s\Z'),
+    'truncated' => $truncated,
+    'files' => $files,
+);
+ksort($payload);
+homelab_ops_json_response(200, $payload);
+]]></INLINE>
+</FILE>
+<FILE Name="/usr/local/emhttp/plugins/homelab-ops/router.php">
+<INLINE><![CDATA[<?php
+// Built-in-server router: serve only /open-files.php; 404 everything else.
+// Other files, directory listings and unknown paths are never served.
+
+error_reporting(0);
+@ini_set('display_errors', '0');
+
+$uri = isset($_SERVER['REQUEST_URI']) ? $_SERVER['REQUEST_URI'] : '/';
+$path = parse_url($uri, PHP_URL_PATH);
+if ($path === '/open-files.php') {
+    return false;
+}
+
+http_response_code(404);
+header('Content-Type: application/json');
+header('Cache-Control: no-store');
+echo json_encode(array('error' => 'not_found'), JSON_UNESCAPED_SLASHES) . "\n";
+return true;
+]]></INLINE>
+</FILE>
+<FILE Name="/etc/rc.d/rc.homelab-ops" Mode="0755">
+<INLINE><![CDATA[#!/bin/sh
+# Manage the homelab-ops open-files listener (PHP built-in server on loopback)
+# and its nginx TLS front end on /etc/nginx/conf.d/homelab-ops.conf.
+PLUGIN_DIR="/usr/local/emhttp/plugins/homelab-ops"
+CONFIG_DIR="/boot/config/plugins/homelab-ops"
+HTTPS_PORT_FILE="$CONFIG_DIR/https_port"
+CONF_DIR="/etc/nginx/conf.d"
+CONF_PATH="$CONF_DIR/homelab-ops.conf"
+PIDFILE="/var/run/homelab-ops-open-files.pid"
+LOGFILE="/var/log/homelab-ops-open-files.log"
+
+log_message() {
+    printf '%s\n' "$1" >> "$LOGFILE" 2>/dev/null
+}
+
+find_php() {
+    if command -v php >/dev/null 2>&1; then
+        command -v php
+        return 0
+    fi
+    for candidate in /usr/bin/php /usr/local/bin/php; do
+        if [ -x "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+read_directive() {
+    directive="$1"
+    file="$2"
+    awk -v d="$directive" '
+        /^[[:space:]]*#/ { next }
+        $1 == d && NF >= 2 {
+            line = $0
+            sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+/, "", line)
+            sub(/;.*$/, "", line)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            print line
+            exit
+        }
+    ' "$file" 2>/dev/null
+}
+
+unquote_value() {
+    value="$1"
+    case "$value" in
+        \"*\")
+            value=${value#\"}
+            value=${value%\"}
+            ;;
+        \'*\')
+            value=${value#\'}
+            value=${value%\'}
+            ;;
+    esac
+    printf '%s' "$value"
+}
+
+read_https_port() {
+    https_port="8443"
+    if [ -r "$HTTPS_PORT_FILE" ]; then
+        raw_port=$(tr -d '[:space:]' < "$HTTPS_PORT_FILE" 2>/dev/null)
+        case "$raw_port" in
+            ''|*[!0-9]*) ;;
+            *)
+                if [ "${#raw_port}" -le 5 ] && [ "$raw_port" -ge 1 ] && [ "$raw_port" -le 65535 ]; then
+                    https_port="$raw_port"
+                fi
+                ;;
+        esac
+    fi
+    printf '%s' "$https_port"
+}
+
+collect_cert_paths() {
+    CERT_PATH=""
+    KEY_PATH=""
+    for conf in /etc/nginx/conf.d/*.conf /etc/nginx/nginx.conf; do
+        [ -r "$conf" ] || continue
+        if [ "$conf" = "$CONF_PATH" ]; then
+            continue
+        fi
+        cert=$(unquote_value "$(read_directive ssl_certificate "$conf")")
+        key=$(unquote_value "$(read_directive ssl_certificate_key "$conf")")
+        if [ -n "$cert" ] && [ -n "$key" ]; then
+            CERT_PATH="$cert"
+            KEY_PATH="$key"
+            return 0
+        fi
+        if [ -n "$cert" ] && [ -z "$CERT_PATH" ]; then
+            CERT_PATH="$cert"
+        fi
+        if [ -n "$key" ] && [ -z "$KEY_PATH" ]; then
+            KEY_PATH="$key"
+        fi
+    done
+    return 0
+}
+
+write_nginx_conf() {
+    collect_cert_paths
+    if [ -z "$CERT_PATH" ]; then
+        log_message "homelab-ops: no ssl_certificate directive found in /etc/nginx/conf.d/*.conf or /etc/nginx/nginx.conf; nginx config not written"
+        return 1
+    fi
+    if [ ! -r "$CERT_PATH" ]; then
+        log_message "homelab-ops: certificate file not readable ($CERT_PATH); nginx config not written"
+        return 1
+    fi
+    if ! grep -q 'BEGIN CERTIFICATE' "$CERT_PATH" 2>/dev/null; then
+        log_message "homelab-ops: certificate file does not contain a PEM certificate ($CERT_PATH); nginx config not written"
+        return 1
+    fi
+    if [ -z "$KEY_PATH" ]; then
+        if grep -q 'BEGIN .*PRIVATE KEY' "$CERT_PATH" 2>/dev/null; then
+            KEY_PATH="$CERT_PATH"
+        else
+            log_message "homelab-ops: no ssl_certificate_key found and $CERT_PATH is not a certificate key bundle; nginx config not written"
+            return 1
+        fi
+    fi
+    if [ ! -r "$KEY_PATH" ]; then
+        log_message "homelab-ops: certificate key file not readable ($KEY_PATH); nginx config not written"
+        return 1
+    fi
+    HTTPS_PORT=$(read_https_port)
+    mkdir -p "$CONF_DIR" 2>/dev/null
+    CONF_TMP="${CONF_PATH}.tmp.$$"
+    cat > "$CONF_TMP" <<EOF
+server {
+    listen ${HTTPS_PORT} ssl;
+    listen [::]:${HTTPS_PORT} ssl;
+    server_name _;
+
+    ssl_certificate ${CERT_PATH};
+    ssl_certificate_key ${KEY_PATH};
+
+    location = /open-files.php {
+        proxy_pass http://127.0.0.1:8099/open-files.php;
+        proxy_set_header Host \$host;
+        proxy_http_version 1.1;
+        proxy_read_timeout 15s;
+        client_max_body_size 1k;
+        limit_except GET {
+            deny all;
+        }
+    }
+
+    location / {
+        return 404;
+    }
+}
+EOF
+    if [ $? -ne 0 ]; then
+        rm -f "$CONF_TMP"
+        log_message "homelab-ops: failed to write nginx config"
+        return 1
+    fi
+    if ! mv "$CONF_TMP" "$CONF_PATH"; then
+        rm -f "$CONF_TMP"
+        log_message "homelab-ops: failed to install nginx config"
+        return 1
+    fi
+    chmod 644 "$CONF_PATH" 2>/dev/null
+    return 0
+}
+
+reload_nginx() {
+    if [ -x /etc/rc.d/rc.nginx ]; then
+        /etc/rc.d/rc.nginx reload >> "$LOGFILE" 2>&1
+        status=$?
+    elif command -v nginx >/dev/null 2>&1; then
+        nginx -t >> "$LOGFILE" 2>&1 && nginx -s reload >> "$LOGFILE" 2>&1
+        status=$?
+    else
+        log_message "homelab-ops: nginx binary not found; nginx not reloaded"
+        return 1
+    fi
+    if [ "$status" -ne 0 ]; then
+        log_message "homelab-ops: nginx reload failed"
+        return "$status"
+    fi
+    return 0
+}
+
+pid_alive() {
+    case "${1:-}" in
+        ''|*[!0-9]*)
+            return 1
+            ;;
+    esac
+    kill -0 "$1" 2>/dev/null
+}
+
+start_service() {
+    if ! write_nginx_conf; then
+        log_message "homelab-ops: open-files service unavailable: nginx TLS config could not be prepared"
+        return 1
+    fi
+    if ! reload_nginx; then
+        log_message "homelab-ops: open-files service unavailable: nginx reload failed"
+        return 1
+    fi
+    if [ -f "$PIDFILE" ]; then
+        old_pid=$(cat "$PIDFILE" 2>/dev/null)
+        if pid_alive "$old_pid"; then
+            return 0
+        fi
+        rm -f "$PIDFILE"
+    fi
+    php_bin=$(find_php) || {
+        log_message "homelab-ops: php binary not found; cannot start open-files listener"
+        return 1
+    }
+    nohup "$php_bin" -S "127.0.0.1:8099" -t "$PLUGIN_DIR" "$PLUGIN_DIR/router.php" >> "$LOGFILE" 2>&1 &
+    echo $! > "$PIDFILE"
+    return 0
+}
+
+stop_service() {
+    if [ -f "$PIDFILE" ]; then
+        pid=$(cat "$PIDFILE" 2>/dev/null)
+        if pid_alive "$pid"; then
+            kill "$pid" 2>/dev/null
+            tries=0
+            while pid_alive "$pid" && [ "$tries" -lt 20 ]; do
+                sleep 0.1 2>/dev/null || sleep 1
+                tries=$((tries + 1))
+            done
+            if pid_alive "$pid"; then
+                kill -9 "$pid" 2>/dev/null
+            fi
+        fi
+        rm -f "$PIDFILE"
+    fi
+    return 0
+}
+
+status_service() {
+    if [ -f "$PIDFILE" ]; then
+        pid=$(cat "$PIDFILE" 2>/dev/null)
+        if pid_alive "$pid"; then
+            if [ -f "$CONF_PATH" ]; then
+                echo "homelab-ops open-files listener running (pid $pid)"
+                return 0
+            fi
+            echo "homelab-ops open-files listener unavailable (nginx config missing)"
+            return 1
+        fi
+    fi
+    if [ ! -f "$CONF_PATH" ]; then
+        echo "homelab-ops open-files listener unavailable (nginx config missing)"
+        return 1
+    fi
+    echo "homelab-ops open-files listener stopped"
+    return 1
+}
+
+case "${1:-}" in
+    start)
+        start_service
+        exit $?
+        ;;
+    stop)
+        stop_service
+        exit $?
+        ;;
+    restart)
+        stop_service
+        start_service
+        exit $?
+        ;;
+    status)
+        status_service
+        exit $?
+        ;;
+    *)
+        echo "usage: $0 {start|stop|restart|status}" >&2
+        exit 2
+        ;;
+esac
+]]></INLINE>
+</FILE>
+<FILE Run="/bin/bash">
+<INLINE><![CDATA[#!/bin/bash
+CONFIG_DIR="/boot/config/plugins/homelab-ops"
+TOKEN_FILE="$CONFIG_DIR/token"
+HTTPS_PORT_FILE="$CONFIG_DIR/https_port"
+CONF_DIR="/etc/nginx/conf.d"
+CONF_PATH="$CONF_DIR/homelab-ops.conf"
+LOGFILE="/var/log/homelab-ops-open-files.log"
+
+log_message() {
+    printf '%s\n' "$1" >> "$LOGFILE" 2>/dev/null
+}
+
+read_directive() {
+    directive="$1"
+    file="$2"
+    awk -v d="$directive" '
+        /^[[:space:]]*#/ { next }
+        $1 == d && NF >= 2 {
+            line = $0
+            sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+/, "", line)
+            sub(/;.*$/, "", line)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            print line
+            exit
+        }
+    ' "$file" 2>/dev/null
+}
+
+unquote_value() {
+    value="$1"
+    case "$value" in
+        \"*\")
+            value=${value#\"}
+            value=${value%\"}
+            ;;
+        \'*\')
+            value=${value#\'}
+            value=${value%\'}
+            ;;
+    esac
+    printf '%s' "$value"
+}
+
+read_https_port() {
+    https_port="8443"
+    if [ -r "$HTTPS_PORT_FILE" ]; then
+        raw_port=$(tr -d '[:space:]' < "$HTTPS_PORT_FILE" 2>/dev/null)
+        case "$raw_port" in
+            ''|*[!0-9]*) ;;
+            *)
+                if [ "${#raw_port}" -le 5 ] && [ "$raw_port" -ge 1 ] && [ "$raw_port" -le 65535 ]; then
+                    https_port="$raw_port"
+                fi
+                ;;
+        esac
+    fi
+    printf '%s' "$https_port"
+}
+
+collect_cert_paths() {
+    CERT_PATH=""
+    KEY_PATH=""
+    for conf in /etc/nginx/conf.d/*.conf /etc/nginx/nginx.conf; do
+        [ -r "$conf" ] || continue
+        if [ "$conf" = "$CONF_PATH" ]; then
+            continue
+        fi
+        cert=$(unquote_value "$(read_directive ssl_certificate "$conf")")
+        key=$(unquote_value "$(read_directive ssl_certificate_key "$conf")")
+        if [ -n "$cert" ] && [ -n "$key" ]; then
+            CERT_PATH="$cert"
+            KEY_PATH="$key"
+            return 0
+        fi
+        if [ -n "$cert" ] && [ -z "$CERT_PATH" ]; then
+            CERT_PATH="$cert"
+        fi
+        if [ -n "$key" ] && [ -z "$KEY_PATH" ]; then
+            KEY_PATH="$key"
+        fi
+    done
+    return 0
+}
+
+write_nginx_conf() {
+    collect_cert_paths
+    if [ -z "$CERT_PATH" ]; then
+        log_message "homelab-ops: no ssl_certificate directive found in /etc/nginx/conf.d/*.conf or /etc/nginx/nginx.conf; nginx config not written"
+        return 1
+    fi
+    if [ ! -r "$CERT_PATH" ]; then
+        log_message "homelab-ops: certificate file not readable ($CERT_PATH); nginx config not written"
+        return 1
+    fi
+    if ! grep -q 'BEGIN CERTIFICATE' "$CERT_PATH" 2>/dev/null; then
+        log_message "homelab-ops: certificate file does not contain a PEM certificate ($CERT_PATH); nginx config not written"
+        return 1
+    fi
+    if [ -z "$KEY_PATH" ]; then
+        if grep -q 'BEGIN .*PRIVATE KEY' "$CERT_PATH" 2>/dev/null; then
+            KEY_PATH="$CERT_PATH"
+        else
+            log_message "homelab-ops: no ssl_certificate_key found and $CERT_PATH is not a certificate key bundle; nginx config not written"
+            return 1
+        fi
+    fi
+    if [ ! -r "$KEY_PATH" ]; then
+        log_message "homelab-ops: certificate key file not readable ($KEY_PATH); nginx config not written"
+        return 1
+    fi
+    HTTPS_PORT=$(read_https_port)
+    mkdir -p "$CONF_DIR" 2>/dev/null
+    CONF_TMP="${CONF_PATH}.tmp.$$"
+    cat > "$CONF_TMP" <<EOF
+server {
+    listen ${HTTPS_PORT} ssl;
+    listen [::]:${HTTPS_PORT} ssl;
+    server_name _;
+
+    ssl_certificate ${CERT_PATH};
+    ssl_certificate_key ${KEY_PATH};
+
+    location = /open-files.php {
+        proxy_pass http://127.0.0.1:8099/open-files.php;
+        proxy_set_header Host \$host;
+        proxy_http_version 1.1;
+        proxy_read_timeout 15s;
+        client_max_body_size 1k;
+        limit_except GET {
+            deny all;
+        }
+    }
+
+    location / {
+        return 404;
+    }
+}
+EOF
+    if [ $? -ne 0 ]; then
+        rm -f "$CONF_TMP"
+        log_message "homelab-ops: failed to write nginx config"
+        return 1
+    fi
+    if ! mv "$CONF_TMP" "$CONF_PATH"; then
+        rm -f "$CONF_TMP"
+        log_message "homelab-ops: failed to install nginx config"
+        return 1
+    fi
+    chmod 644 "$CONF_PATH" 2>/dev/null
+    return 0
+}
+
+reload_nginx() {
+    if [ -x /etc/rc.d/rc.nginx ]; then
+        /etc/rc.d/rc.nginx reload >> "$LOGFILE" 2>&1
+        status=$?
+    elif command -v nginx >/dev/null 2>&1; then
+        nginx -t >> "$LOGFILE" 2>&1 && nginx -s reload >> "$LOGFILE" 2>&1
+        status=$?
+    else
+        log_message "homelab-ops: nginx binary not found; nginx not reloaded"
+        return 1
+    fi
+    if [ "$status" -ne 0 ]; then
+        log_message "homelab-ops: nginx reload failed"
+        return "$status"
+    fi
+    return 0
+}
+
+mkdir -p "$CONFIG_DIR"
+
+if [ ! -s "$TOKEN_FILE" ]; then
+    NEW_TOKEN=""
+    if command -v openssl >/dev/null 2>&1; then
+        NEW_TOKEN="$(openssl rand -hex 24 2>/dev/null)"
+    fi
+    if [ -z "$NEW_TOKEN" ]; then
+        NEW_TOKEN="$(od -An -N24 -tx1 /dev/urandom 2>/dev/null | tr -d '[:space:]')"
+    fi
+    if [ -z "$NEW_TOKEN" ]; then
+        NEW_TOKEN="$(tr -dc 'a-f0-9' < /dev/urandom 2>/dev/null | head -c 48)"
+    fi
+    if [ -n "$NEW_TOKEN" ]; then
+        (umask 077 && printf '%s\n' "$NEW_TOKEN" > "$TOKEN_FILE")
+    fi
+fi
+chmod 600 "$TOKEN_FILE" 2>/dev/null
+
+if [ ! -s "$HTTPS_PORT_FILE" ]; then
+    printf '8443\n' > "$HTTPS_PORT_FILE"
+fi
+
+chmod +x /etc/rc.d/rc.homelab-ops
+
+if write_nginx_conf; then
+    reload_nginx || log_message "homelab-ops: nginx reload failed during plugin install"
+else
+    log_message "homelab-ops: open-files service unavailable: nginx TLS config could not be prepared during plugin install"
+fi
+
+/etc/rc.d/rc.homelab-ops restart
+]]></INLINE>
+</FILE>
+<FILE Run="/bin/bash" Method="remove">
+<INLINE><![CDATA[#!/bin/bash
+if [ -x /etc/rc.d/rc.homelab-ops ]; then
+    /etc/rc.d/rc.homelab-ops stop
+fi
+rm -f /etc/nginx/conf.d/homelab-ops.conf
+if [ -x /etc/rc.d/rc.nginx ]; then
+    /etc/rc.d/rc.nginx reload >> /var/log/homelab-ops-open-files.log 2>&1 || true
+elif command -v nginx >/dev/null 2>&1; then
+    nginx -t >> /var/log/homelab-ops-open-files.log 2>&1 && nginx -s reload >> /var/log/homelab-ops-open-files.log 2>&1 || true
+fi
+exit 0
+]]></INLINE>
+</FILE>
+</PLUGIN>

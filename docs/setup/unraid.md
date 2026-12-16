@@ -1,11 +1,12 @@
 # Unraid (telemetry, open files and allowlisted controls)
 
 The Unraid integration reads telemetry through Unraid's GraphQL API,
-optionally lists open array files through a restricted SSH forced command, and
-can run a small, fixed allowlist of container and VM controls when the
-connection has a write-enabled API key and the dashboard's control policy
-allows the action. The app never gets a shell on the host and never accepts a
-GraphQL document, arbitrary action name or target from the browser.
+optionally lists open array files through a small read-only plugin endpoint
+(`homelab-ops`), and can run a small, fixed allowlist of container and VM
+controls when the connection has a write-enabled API key and the dashboard's
+control policy allows the action. The app never gets a shell on the host and
+never accepts a GraphQL document, arbitrary action name or target from the
+browser.
 
 ## 1. Read-only GraphQL API key
 
@@ -43,96 +44,191 @@ the same connection still render.
   part unavailable; the adapter reports the refusal instead of inventing
   zeroes.
 
-## 2. Install the open-files helper (done by the operator)
+## 2. Install the homelab-ops plugin (done by the operator)
 
-The dashboard does not install anything on the Unraid host. The operator installs
-`deploy/unraid/open-files-agent.py` as the root-owned executable
-`/usr/local/bin/homelab-ops-open-files` and restricts a dedicated SSH account
-to it, following `deploy/unraid/install-open-files-agent.md`. The helper only
-reads `/proc/<pid>/fd` symlinks (optionally calling `smbstatus`); it never
-walks `/mnt/user`, reads file contents or runs `du`.
+The plugin exists because Unraid's official GraphQL API does not expose every
+host feature the dashboard can show (open files today; more read-only
+endpoints can be added the same way). The plugin is read-only: it only lists
+open file descriptors that processes already hold under `/mnt/user/`.
 
-The dedicated account needs permission to read `/proc/<pid>/fd` for the
-processes to be listed. Keep the forced-command restriction even if the
-account is allowed to read those descriptors; never give the key an
-unrestricted shell.
+The dashboard does not install anything on the Unraid host. The operator
+installs `deploy/unraid/homelab-ops.plg`:
 
-## 3. Restricted SSH account and forced command
+1. Copy `deploy/unraid/homelab-ops.plg` to `/boot/config/plugins/` on the
+   Unraid host, then open **Plugins → Install Plugin** and install it; or use
+   the `pluginURL`
+   (`https://raw.githubusercontent.com/xscottyd/homelab-ops/feat/homelab-ops/deploy/unraid/homelab-ops.plg`)
+   in **Plugin Manager → Install**.
+2. The plugin installs:
+   - `/usr/local/emhttp/plugins/homelab-ops/open-files.php` — the endpoint;
+   - `/usr/local/emhttp/plugins/homelab-ops/router.php` — the built-in-server
+     router, which serves only `/open-files.php` and returns 404 for every
+     other path (no directory listings or other files);
+   - `/etc/rc.d/rc.homelab-ops` — the `start|stop|restart|status` service
+     script.
+   At install and on every `rc.homelab-ops start`, it also writes
+   `/etc/nginx/conf.d/homelab-ops.conf` and reloads nginx. That nginx server
+   block terminates TLS using Unraid's existing webGUI certificate and proxies
+   only `/open-files.php` to the loopback listener.
+3. The install script creates `/boot/config/plugins/homelab-ops`, generates a
+   token at `/boot/config/plugins/homelab-ops/token` (`openssl rand -hex 24`,
+   falling back to `/dev/urandom` with `od`/`tr`) with mode `0600` if it is
+   missing, writes the default HTTPS port `8443` to
+   `/boot/config/plugins/homelab-ops/https_port` if that file is missing, and
+   starts the listener.
 
-Create a dedicated account (for example `<ACCOUNT>`) with no usable password
-and add one line to `/home/<ACCOUNT>/.ssh/authorized_keys`:
+### Listener, TLS and token
 
-```text
-command="/usr/local/bin/homelab-ops-open-files",restrict,no-pty,no-agent-forwarding,no-X11-forwarding,no-port-forwarding ssh-ed25519 <PUBLIC_KEY> nexdeck-open-files
-```
+`/etc/rc.d/rc.homelab-ops` resolves `php` from `PATH` (then `/usr/bin/php` or
+`/usr/local/bin/php`) and starts the PHP built-in server as root on
+`127.0.0.1:8099` only — port `8099` is loopback-only and never exposed to the
+LAN. The PID file is `/var/run/homelab-ops-open-files.pid` and output is
+appended to `/var/log/homelab-ops-open-files.log`.
 
-The `command=` forces the helper regardless of what the client asks to run;
-`restrict` and the explicit `no-*` options disable PTY allocation, agent
-forwarding, X11 forwarding and port forwarding. The helper ignores extra
-arguments scanning `/proc` only. Verify the permissions from
-`deploy/unraid/install-open-files-agent.md`: the `.ssh` directory is `0700`,
-`authorized_keys` is `0600` and owned by the account.
+The public endpoint is nginx HTTPS on port `8443` (configurable through
+`/boot/config/plugins/homelab-ops/https_port`; restart
+`/etc/rc.d/rc.homelab-ops restart` after changing it). The generated
+`/etc/nginx/conf.d/homelab-ops.conf` listens on `8443 ssl` for IPv4 and IPv6,
+uses the certificate/key discovered from Unraid's live webGUI nginx config
+(`/etc/nginx/conf.d/*.conf`, such as `webgui.conf`, or `/etc/nginx/nginx.conf`;
+a bundled certificate with its private key uses the same path for both), and
+proxies only `location = /open-files.php` to `http://127.0.0.1:8099/open-files.php`
+with `limit_except GET { deny all; }`. Every other path returns 404. If no
+usable certificate pair is found, the plugin logs the reason to
+`/var/log/homelab-ops-open-files.log` and does not write a broken nginx config;
+the service remains unavailable until the certificate can be discovered.
 
-### Generate and install the dedicated key (the operator, interactively)
+The endpoint accepts only `GET /open-files.php` and requires the header
+`X-Homelab-Ops-Token` to match the token file. It reads the token file on
+every request, compares with `hash_equals`, and returns JSON with
+`generated_at`, `truncated` and `files` (at most 200 entries; each entry has
+`pid`, `process`, `user`, `mode`, `path` and `share`, with
+`process`/`user`/`mode`/`share` possibly `null`). Errors from the endpoint are
+JSON: `405` `{"error":"method"}`, `401` `{"error":"unauthorized"}`, `503`
+`{"error":"token_missing"}` and `500` `{"error":"proc_unreadable"}`; the
+nginx block also denies non-`GET` requests before proxying.
 
-The operator generates the key on the dashboard machine, never in the repository and
-never in the app:
+The scan reads only `/proc/<pid>/fd` symlinks (and `/proc/<pid>/comm` for the
+process name), optionally enriches with `smbstatus -b` / `smbstatus -L` for
+SMB user and lock mode, and never walks `/mnt/user`, opens file contents or
+runs `du`.
+
+Read the token on the Unraid terminal (it is a secret; do not paste it into
+the repository, tickets or chat logs):
 
 ```bash
-ssh-keygen -t ed25519 -f <KEY_FILE> -C "nexdeck-open-files"
+cat /boot/config/plugins/homelab-ops/token
 ```
 
-Paste the single public-key line from `<KEY_FILE>.pub` into the restricted
-`authorized_keys` line above (replacing `<PUBLIC_KEY>` and keeping the
-`command=`/`restrict` options on the same line). Paste the **private** key
-contents into the integration's **SSH private key** field; it is a secret
-field, stored encrypted and never returned by the API. Do not copy the private
-key to the host or commit it anywhere.
-
-### Record and verify the host key
-
-On a trusted terminal, the operator obtains the host key and verifies its
-fingerprint out of band (for example against the fingerprint shown in the
-Unraid terminal):
+Check the listener and log:
 
 ```bash
-ssh-keyscan -t ed25519 -p <SSH_PORT> <UNRAID_HOST>
-ssh-keygen -lf <SCANNED_KEY_FILE>
+/etc/rc.d/rc.homelab-ops status
+tail -n 50 /var/log/homelab-ops-open-files.log
 ```
 
-Paste the verified single `known_hosts` line into **SSH host key** (a bare
-`ssh-ed25519 ...` line is also accepted and gets the host/port prefix). The
-field is stored encrypted like the private key. Every call uses
-`StrictHostKeyChecking=yes` with a private `0600` temporary
-`UserKnownHostsFile`, `GlobalKnownHostsFile=/dev/null`, and deletes the
-temporary key and known-hosts files in a `finally` block.
+Restart after changing the HTTPS port or updating PHP:
+
+```bash
+/etc/rc.d/rc.homelab-ops restart
+```
+
+Verify the endpoint from the dashboard host with placeholders replaced. The
+self-signed default needs `-k`; with a trusted webGUI certificate omit `-k`:
+
+```bash
+curl -k -sS -H "X-Homelab-Ops-Token: <token>" https://<unraid-host>:8443/open-files.php | head -c 400
+```
+
+Removing the plugin stops the listener, removes
+`/etc/nginx/conf.d/homelab-ops.conf` and reloads nginx. The
+`/boot/config/plugins/homelab-ops` directory (token and `https_port`) is left
+in place so a reinstall keeps them; delete that directory manually if you
+want the token discarded.
+
+## 3. Dashboard integration, firewall and troubleshooting
 
 ### Integration fields
 
 | Field | Meaning |
 |---|---|
-| **SSH host** | Host to reach for open files. Empty uses the host from **URL**. |
-| **SSH user** | The restricted account whose `authorized_keys` forces the helper. |
-| **SSH port** | SSH port, default `22`. |
-| **SSH private key** | Dedicated private key; secret, encrypted. |
-| **SSH host key** | One verified `known_hosts` line; secret, encrypted. |
+| **Open-files helper URL** | Base URL of the plugin's HTTPS listener, for example `https://<unraid-host>:8443`. Leave empty to use the host from **URL** on port `8443`. Plain `http://` is rejected by the client. |
+| **Open-files helper token** | The value of `/boot/config/plugins/homelab-ops/token`; secret, stored encrypted and never returned by the API. |
+
+The dashboard calls `GET https://<host>:8443/open-files.php` (or the base URL
+from **Open-files helper URL**) with the header `X-Homelab-Ops-Token: <token>`.
+There is no shell account or key-based login involved; the only open-files
+inputs are the validated integration fields. The nginx block reuses the webGUI
+certificate: if a trusted certificate is installed the dashboard can verify it;
+with Unraid's default self-signed certificate the integration's existing
+insecure toggle applies.
+
+### Firewall
+
+The nginx listener binds TCP port `8443` (`0.0.0.0`/`::`), so restrict port
+`8443` on the Unraid host to the dashboard host (for example
+`<DASHBOARD_HOST_IP>`) in the host firewall. Port `8099` is bound only to
+`127.0.0.1` by the PHP listener and is never reachable from the LAN. Do not
+publish port `8443` through another reverse proxy or the internet; this nginx
+server block is the only front end, and the host firewall plus the token are
+the controls.
+
+### Troubleshooting
+
+- **Listener not running / no PHP in `PATH`**:
+  `/etc/rc.d/rc.homelab-ops status` prints `stopped` (or `unavailable`).
+  Check `/var/log/homelab-ops-open-files.log` for `php binary not found`;
+  provide PHP so `command -v php`, `/usr/bin/php` or `/usr/local/bin/php`
+  resolves, then run `/etc/rc.d/rc.homelab-ops restart`.
+- **Nginx block missing / certificate not found**: status prints
+  `unavailable (nginx config missing)`, `/etc/nginx/conf.d/homelab-ops.conf`
+  is absent, and the log says `no ssl_certificate directive found`,
+  `certificate file not readable`, `does not contain a PEM certificate`,
+  `not a certificate key bundle` or `certificate key file not readable`. Check
+  that Unraid's live webGUI nginx config (`/etc/nginx/conf.d/webgui.conf` or
+  another `*.conf` in `/etc/nginx/conf.d/`, or `/etc/nginx/nginx.conf`) has
+  readable `ssl_certificate` / `ssl_certificate_key` paths, or that the
+  certificate is a bundle PEM containing its private key. Fix the webGUI
+  certificate configuration, then run `/etc/rc.d/rc.homelab-ops restart` to
+  regenerate the block and reload nginx.
+- **HTTP 404 from nginx**: only `/open-files.php` is served; `/` and every
+  other path are intentionally 404. If `/open-files.php` itself returns 404,
+  the plugin may not be installed, `/etc/nginx/conf.d/homelab-ops.conf` may be
+  missing because it was removed by a system regeneration, or the helper URL
+  points at the wrong host/port. Confirm the plugin is listed under
+  **Plugins**, run `/etc/rc.d/rc.homelab-ops status` and
+  `/etc/rc.d/rc.homelab-ops restart`, make sure the URL uses the configured
+  HTTPS port (`8443` by default or `/boot/config/plugins/homelab-ops/https_port`),
+  and check the nginx reload output in the log.
+- **HTTP 401 `{"error":"unauthorized"}`**: the header is missing or does not
+  match `/boot/config/plugins/homelab-ops/token`. Copy the current token with
+  `cat` on the Unraid terminal and paste it into **Open-files helper token**;
+  check for stray whitespace.
+- **HTTP 500 `{"error":"proc_unreadable"}`**: the listener could not list
+  `/proc`. Check the listener process is running as root and that `/proc` is
+  mounted and readable from that environment.
+- **HTTP 503 `{"error":"token_missing"}`**: the token file is missing or
+  unreadable; reinstall the plugin or recreate it with `openssl rand -hex 24`
+  and mode `0600`, then paste the new value into the integration.
 
 ## 4. What the app can and cannot do
 
-Each open-files refresh spawns `ssh` with a fixed argument array
-(`asyncio.create_subprocess_exec`, no shell, no command string built from
-widget input): `BatchMode=yes`, `IdentitiesOnly=yes`,
-`StrictHostKeyChecking=yes`, `ConnectTimeout=5`, a dedicated `-i` key,
-`UserKnownHostsFile=<temporary file>`, `PreferredAuthentications=publickey`,
-`PasswordAuthentication=no`, `KbdInteractiveAuthentication=no`, `-T`, `-p`,
-`<user>@<host>`, and the fixed remote command
-`/usr/local/bin/homelab-ops-open-files`. The open-files widget has no options;
-the only inputs are the validated integration fields. The `open_files` card
-is owner/admin-only and cannot be placed on a shared or kiosk board.
+Each open-files refresh performs an HTTPS `GET` request to
+`https://<host>:8443/open-files.php` (or the base URL from **Open-files helper
+URL**) with the `X-Homelab-Ops-Token` header; plain `http://` is rejected. No
+shell session or command string is built from widget input: the open-files
+widget has no options, and the only inputs are the validated integration
+fields. The `open_files` card is owner/admin-only and cannot be placed on a
+shared or kiosk board.
 
-The server-side `command=` is the enforcement point: even a direct SSH attempt
-with this key cannot run `id`, `reboot` or a shell, and a PTY request is
-refused. The app never gets an interactive session.
+The plugin endpoint is the enforcement point: nginx serves only TLS on the
+configured HTTPS port and proxies only `/open-files.php` to the loopback PHP
+listener (`127.0.0.1:8099`, never exposed directly). The PHP endpoint accepts
+only `GET`, checks the token with a constant-time comparison on every request,
+never exposes the token, and returns only the bounded JSON document built from
+`/proc/<pid>/fd` symlinks (optionally enriched with `smbstatus`). Any other
+path is 404. The app never gets an interactive session or a shell on the host,
+and the plugin is read-only.
 
 ## 5. Allowlisted container and VM controls
 
@@ -220,19 +316,22 @@ audit/job record. Until then, tests use mocked GraphQL fixtures only.
 
 ## 6. Revoke and rotate
 
-1. Remove the restricted line from `/home/<ACCOUNT>/.ssh/authorized_keys` (or
-   lock/delete the dedicated account). Direct SSH access with the old key is
-   now refused.
-2. Generate a new dedicated key and install its public line with the same
-   `command=`/`restrict` options.
-3. Paste the new private key into the integration's **SSH private key** and
-   save.
-4. If the host key changed, capture and verify a new line and update
-   **SSH host key** as well.
-5. Reload the open-files card and confirm it returns entries or a clear
-   helper error instead of an empty healthy list. Destroy the old private key
-   wherever it was kept.
+1. On the Unraid terminal write a new token with restrictive permissions:
 
-For a suspected leak, revoke the `authorized_keys` line first, then rotate the
-key and the integration fields. Rotating the SSH key does not require
+   ```bash
+   (umask 077; openssl rand -hex 24 > /boot/config/plugins/homelab-ops/token)
+   chmod 600 /boot/config/plugins/homelab-ops/token
+   ```
+
+   There is no listener restart needed: the endpoint reads the token file on
+   each request.
+2. Paste the new token value into the integration's **Open-files helper token**
+   and save. The old value is rejected immediately with HTTP 401
+   `{"error":"unauthorized"}`.
+3. Reload the open-files card and confirm it returns entries or a clear helper
+   error instead of an empty healthy list.
+
+For a suspected leak, rotate the token first, update the integration, and
+confirm port `8443` is restricted to the dashboard host or stop the listener
+with `/etc/rc.d/rc.homelab-ops stop`. Rotating the token does not require
 restarting Unraid or changing the GraphQL API key.
