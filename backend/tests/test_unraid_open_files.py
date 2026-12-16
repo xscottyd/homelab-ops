@@ -8,16 +8,21 @@ host. The parser tests prove malformed or missing data is an actionable
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
+import inspect
 import json
+import logging
 import os
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
-from app.adapters.base import AdapterError
+from app.adapters.base import AdapterError, Context
 from app.services import unraid_open_files as parser
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -514,3 +519,332 @@ def test_helper_main_writes_bounded_json_with_injected_scan(
     }]
     assert payload["truncated"] is False
     assert payload["generated_at"].endswith("Z")
+
+
+# ---------------------------------------------------------------------------
+# Forced-command SSH transport (A4)
+# ---------------------------------------------------------------------------
+
+PRIVATE_KEY = "-----BEGIN OPENSSH PRIVATE KEY-----\nEXAMPLE-PRIVATE-KEY-MATERIAL-DO-NOT-LOG\n-----END OPENSSH PRIVATE KEY-----\n"
+HOST_KEY = "tower.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkeybody"
+SECRET_SENTINELS = (
+    "EXAMPLE-PRIVATE-KEY-MATERIAL-DO-NOT-LOG",
+    "AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkeybody",
+)
+SSH_CONFIG: dict[str, Any] = {
+    "url": "https://tower.example.com",
+    "api_key": "example-graphql-key",
+    "ssh_user": "nexdeck-open-files",
+    "ssh_port": 2222,
+    "ssh_private_key": PRIVATE_KEY,
+    "ssh_host_key": HOST_KEY,
+}
+_MISSING = object()
+
+
+def _chunks(value: bytes | list[bytes] | str) -> list[bytes]:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        return [value.encode("utf-8")] if value else []
+    return [value] if value else []
+
+
+class FakeStream:
+    def __init__(self, chunks: list[bytes], *, hang: bool = False) -> None:
+        self._chunks = list(chunks)
+        self._hang = hang
+
+    async def read(self, _size: int = 65536) -> bytes:
+        if self._hang:
+            await asyncio.sleep(60)
+            return b""
+        if not self._chunks:
+            return b""
+        return self._chunks.pop(0)
+
+
+class FakeProcess:
+    """Stand-in for asyncio.subprocess.Process used by the transport tests."""
+
+    def __init__(
+        self,
+        stdout: bytes | list[bytes] | str = b"",
+        stderr: bytes | list[bytes] | str = b"",
+        *,
+        returncode: int = 0,
+        hang: bool = False,
+    ) -> None:
+        self.stdout = FakeStream(_chunks(stdout), hang=hang)
+        self.stderr = FakeStream(_chunks(stderr), hang=hang)
+        self._expected_code = returncode
+        self.returncode: int | None = None
+        self.killed = False
+        self.wait_calls = 0
+
+    def kill(self) -> None:
+        self.killed = True
+        if self.returncode is None:
+            self.returncode = -9
+
+    async def wait(self) -> int:
+        self.wait_calls += 1
+        if self.returncode is None:
+            self.returncode = self._expected_code
+        return self.returncode
+
+
+def _read_text(path: str) -> str:
+    with open(path, encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _all_gone(paths: list[str]) -> bool:
+    return bool(paths) and all(not os.path.exists(path) for path in paths)
+
+
+def _context() -> Context:
+    return Context(httpx.AsyncClient())
+
+
+def _fake_exec(process: FakeProcess, calls: list[tuple[tuple[str, ...], dict[str, Any]]]):
+    async def spawn(*args: Any, **kwargs: Any) -> FakeProcess:
+        calls.append((tuple(args), dict(kwargs)))
+        return process
+
+    return spawn
+
+
+def _secret_paths(argv: list[str]) -> tuple[str, str]:
+    key_path = argv[argv.index("-i") + 1]
+    known_option = next(part for part in argv if part.startswith("UserKnownHostsFile="))
+    known_path = known_option.split("=", 1)[1]
+    return key_path, known_path
+
+
+def test_build_ssh_command_uses_required_options_and_fixed_remote_command() -> None:
+    settings = parser.validate_config(SSH_CONFIG)
+    argv = parser.build_ssh_argv(settings, key_path="/tmp/key", known_hosts_path="/tmp/known_hosts")
+    assert isinstance(argv, list) and all(isinstance(part, str) for part in argv)
+    assert argv[0] == "ssh"
+    options = {argv[index + 1] for index, part in enumerate(argv[:-1]) if part == "-o"}
+    assert {
+        "BatchMode=yes",
+        "IdentitiesOnly=yes",
+        "StrictHostKeyChecking=yes",
+        "ConnectTimeout=5",
+        "UserKnownHostsFile=/tmp/known_hosts",
+        "GlobalKnownHostsFile=/dev/null",
+        "PreferredAuthentications=publickey",
+        "PasswordAuthentication=no",
+        "KbdInteractiveAuthentication=no",
+    } <= options
+    assert argv[argv.index("-i") + 1] == "/tmp/key"
+    assert argv[argv.index("-p") + 1] == "2222"
+    assert argv[-2] == "nexdeck-open-files@tower.example.com"
+    assert argv[-1] == parser.FORCED_COMMAND == "/usr/local/bin/homelab-ops-open-files"
+    assert "-T" in argv
+    assert "-tt" not in argv
+
+    assert parser.build_ssh_command(SSH_CONFIG, key_path="/tmp/key", known_hosts_path="/tmp/known_hosts") == argv
+
+
+def test_extra_config_keys_and_widget_options_cannot_alter_the_argv() -> None:
+    base = parser.build_ssh_command(SSH_CONFIG, key_path="/tmp/key", known_hosts_path="/tmp/known_hosts")
+    noisy = {
+        **SSH_CONFIG,
+        "id": "reboot",
+        "command": "id; reboot",
+        "ssh_options": "-oProxyCommand=example",
+        "options": {"anything": "x"},
+        "shell": True,
+    }
+    assert parser.build_ssh_command(noisy, key_path="/tmp/key", known_hosts_path="/tmp/known_hosts") == base
+    assert list(inspect.signature(parser.snapshot).parameters) == ["config", "ctx"]
+
+
+def test_host_defaults_to_url_and_explicit_host_and_ipv6_are_validated() -> None:
+    assert parser.validate_config(SSH_CONFIG).host == "tower.example.com"
+    explicit = parser.validate_config({**SSH_CONFIG, "ssh_host": "unraid.example.net", "ssh_port": None})
+    assert (explicit.host, explicit.port) == ("unraid.example.net", 22)
+    ipv6 = parser.validate_config({
+        **SSH_CONFIG,
+        "ssh_host": "[2001:db8::10]",
+        "ssh_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkeybody",
+    })
+    assert ipv6.host == "2001:db8::10"
+    assert ipv6.host_key.startswith("[2001:db8::10]:2222 ssh-ed25519 ")
+
+
+def test_bare_host_key_line_gets_host_and_port_prefix() -> None:
+    bare = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIexamplehostkeybody example"
+    settings = parser.validate_config({**SSH_CONFIG, "ssh_host_key": bare})
+    assert settings.host_key == f"[tower.example.com]:2222 {bare}"
+    default_port = parser.validate_config({**SSH_CONFIG, "ssh_host_key": bare, "ssh_port": 22})
+    assert default_port.host_key == f"tower.example.com {bare}"
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("ssh_host", "../x"),
+        ("ssh_host", "host;reboot"),
+        ("ssh_host", "-oProxyCommand=x"),
+        ("ssh_host", "host name"),
+        ("ssh_host", "tower.example.com:22"),
+        ("ssh_host", "host\nreboot"),
+        ("ssh_user", "a b"),
+        ("ssh_user", "root;reboot"),
+        ("ssh_user", "-oProxyCommand=x"),
+        ("ssh_user", ""),
+        ("ssh_port", 0),
+        ("ssh_port", 99999),
+        ("ssh_port", -1),
+        ("ssh_port", "22;reboot"),
+        ("ssh_port", "22.5"),
+        ("ssh_port", True),
+        ("ssh_private_key", ""),
+        ("ssh_private_key", "   "),
+        ("ssh_host_key", ""),
+        ("ssh_host_key", "tower.example.com ssh-ed25519 AAAA\nevil ssh-ed25519 BBBB"),
+        ("ssh_host_key", "not-a-known-hosts-line"),
+        ("url", ""),
+        ("ssh_user", _MISSING),
+        ("ssh_private_key", _MISSING),
+        ("ssh_host_key", _MISSING),
+    ],
+)
+async def test_invalid_config_is_refused_before_any_spawn(
+    monkeypatch: pytest.MonkeyPatch, field: str, value: Any
+) -> None:
+    spawned: list[Any] = []
+
+    async def forbidden_spawn(*args: Any, **kwargs: Any) -> Any:
+        spawned.append((args, kwargs))
+        raise AssertionError("invalid config must never spawn ssh")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", forbidden_spawn)
+    config = dict(SSH_CONFIG)
+    if value is _MISSING:
+        config.pop(field, None)
+    else:
+        config[field] = value
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot(config, _context())
+    assert caught.value.code == "unraid_open_files_config_invalid"
+    assert spawned == []
+
+
+async def test_snapshot_spawns_argument_array_parses_output_and_cleans_key_files(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = FakeProcess(stdout=_json_document([_entry()]).encode(), returncode=0)
+    calls: list[tuple[tuple[str, ...], dict[str, Any]]] = []
+    seen_paths: list[str] = []
+
+    async def spawn(*args: Any, **kwargs: Any) -> FakeProcess:
+        calls.append((tuple(args), dict(kwargs)))
+        argv = [str(part) for part in args]
+        key_path, known_path = _secret_paths(argv)
+        seen_paths.extend([key_path, known_path])
+        for path in (key_path, known_path):
+            assert stat.S_IMODE(os.stat(path).st_mode) == 0o600, path
+            assert stat.S_IMODE(os.stat(path).st_mode) & 0o077 == 0, path
+        assert _read_text(key_path) == PRIVATE_KEY
+        assert _read_text(known_path) == HOST_KEY + "\n"
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    snapshot = await parser.snapshot(SSH_CONFIG, _context())
+    assert snapshot.count == 1
+    assert snapshot.files[0].path == "/mnt/user/share/example"
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    assert isinstance(args, tuple) and all(isinstance(part, str) for part in args)
+    assert "shell" not in kwargs
+    assert set(kwargs) <= {"stdin", "stdout", "stderr"}
+    argv = list(args)
+    assert argv[0] == "ssh"
+    assert argv[-1] == parser.FORCED_COMMAND
+    assert "-T" in argv
+    assert _all_gone(seen_paths), "key files must be deleted in finally"
+
+
+async def test_nonzero_exit_maps_through_parse_command_result_with_permission_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    process = FakeProcess(stderr="open-files-agent: permission denied reading /proc\n", returncode=1)
+    calls: list[Any] = []
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec(process, calls))
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot(SSH_CONFIG, _context())
+    error = caught.value
+    assert error.code == "unraid_open_files_command_failed"
+    assert "permission denied" in error.message.lower()
+    assert "restricted Unraid account" in error.hint
+
+
+async def test_timeout_raises_adapter_error_and_kills_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(parser, "SSH_TIMEOUT_SECONDS", 0.05)
+    process = FakeProcess(hang=True)
+    calls: list[Any] = []
+    seen_paths: list[str] = []
+
+    async def spawn(*args: Any, **kwargs: Any) -> FakeProcess:
+        calls.append((args, kwargs))
+        key_path, known_path = _secret_paths([str(part) for part in args])
+        seen_paths.extend([key_path, known_path])
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot(SSH_CONFIG, _context())
+    assert caught.value.code == "unraid_open_files_timeout"
+    assert process.killed is True
+    assert len(calls) == 1
+    assert _all_gone(seen_paths)
+
+
+async def test_oversized_output_is_refused_and_kills_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    huge = b"x" * (parser.MAX_OUTPUT_BYTES + 1)
+    process = FakeProcess(stdout=[huge], returncode=0)
+    calls: list[Any] = []
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec(process, calls))
+    with pytest.raises(AdapterError) as caught:
+        await parser.snapshot(SSH_CONFIG, _context())
+    assert caught.value.code == "unraid_open_files_output_too_large"
+    assert process.killed is True
+    assert len(calls) == 1
+
+
+async def test_key_and_host_key_material_never_appears_in_errors_or_logs(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    def assert_clean(text: str) -> None:
+        assert not any(sentinel in text for sentinel in SECRET_SENTINELS)
+        assert "BatchMode=yes" not in text
+        assert "UserKnownHostsFile" not in text
+        assert "-o" not in text
+
+    with pytest.raises(AdapterError) as invalid:
+        await parser.snapshot({**SSH_CONFIG, "ssh_host": "host;reboot"}, _context())
+    assert_clean(str(invalid.value))
+    assert_clean(invalid.value.hint)
+
+    process = FakeProcess(stderr="ssh: Permission denied (publickey)\n", returncode=255)
+    calls: list[Any] = []
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec(process, calls))
+    with pytest.raises(AdapterError) as failed:
+        await parser.snapshot(SSH_CONFIG, _context())
+    assert_clean(str(failed.value))
+    assert_clean(failed.value.hint)
+    assert_clean(caplog.text)
+    assert "unraid open-files" in caplog.text
+
+    process = FakeProcess(stdout=_json_document([_entry()]).encode(), returncode=0)
+    calls.clear()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec(process, calls))
+    assert (await parser.snapshot(SSH_CONFIG, _context())).count == 1
+    assert_clean(caplog.text)

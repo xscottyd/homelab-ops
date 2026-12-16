@@ -1,13 +1,17 @@
-"""Parser and validation for the Unraid bounded open-files helper output.
+"""Parser, validation and SSH transport for the Unraid bounded open-files helper.
 
 The host helper (``deploy/unraid/open-files-agent.py``) is the only thing
 that reads ``/proc/<pid>/fd``. This module turns its bounded JSON document
 into a typed :class:`OpenFiles` snapshot for the Unraid adapter and refuses
 anything malformed instead of presenting a healthy empty list.
 
-The later SSH transport slice should run the forced command with
-:data:`SSH_TIMEOUT_SECONDS` and :data:`MAX_OUTPUT_BYTES` limits, then hand
-``stdout``, ``stderr`` and the exit status to :func:`parse_command_result`.
+The transport runs the helper through SSH with a fixed argument array and a
+dedicated key whose ``authorized_keys`` entry forces
+``/usr/local/bin/homelab-ops-open-files``. No shell is involved and no widget
+input reaches the command line. The config inputs are validated first; the
+timeout is bounded by :data:`SSH_TIMEOUT_SECONDS` and output by
+:data:`MAX_OUTPUT_BYTES` before ``stdout``, ``stderr`` and the exit status are
+handed to :func:`parse_command_result`.
 
 Path-length policy: a path longer than :data:`MAX_PATH_LENGTH` characters is
 **refused** with an :class:`AdapterError` rather than truncated, because a
@@ -18,12 +22,21 @@ set to ``True``.
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
 import json
+import logging
+import os
+import re
+import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from ..adapters.base import AdapterError, Context
+
+logger = logging.getLogger(__name__)
 
 #: Hard cap on entries returned to the widget.
 MAX_ENTRIES = 200
@@ -37,6 +50,21 @@ MAX_OUTPUT_BYTES = 1024 * 1024
 SSH_TIMEOUT_SECONDS = 10.0
 #: Only paths under this root are ever accepted.
 USER_ROOT = "/mnt/user/"
+
+#: The SSH client binary installed in the app image.
+SSH_BINARY = "ssh"
+#: Remote command requested of the forced-command account.
+FORCED_COMMAND = "/usr/local/bin/homelab-ops-open-files"
+#: Connection timeout handed to ssh itself.
+SSH_CONNECT_TIMEOUT_SECONDS = 5
+#: Read granularity while capping stdout/stderr.
+_READ_CHUNK_BYTES = 65536
+#: Seconds to wait for a killed process to be reaped.
+_KILL_WAIT_SECONDS = 1.0
+
+_USER_RE = re.compile(r"^[a-zA-Z0-9._-]+$")
+_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?$")
+_OPENSSH_KEY_PREFIXES = ("ssh-", "ecdsa-", "sk-ssh-", "sk-ecdsa-")
 
 _ROOT_KEYS = frozenset({"generated_at", "truncated", "files"})
 _ENTRY_KEYS = frozenset({"pid", "process", "user", "mode", "path", "share"})
@@ -266,23 +294,327 @@ def _bounded_stderr(text: str) -> str:
     return cleaned[:300]
 
 
+@dataclass(frozen=True)
+class SshConfig:
+    """Validated values needed for one forced-command SSH call."""
+
+    host: str
+    user: str
+    port: int
+    private_key: str
+    host_key: str
+
+
+def _config_invalid(detail: str, *, hint: str = "") -> AdapterError:
+    return AdapterError(
+        f"The open-files SSH connection is not configured correctly: {detail}",
+        code="unraid_open_files_config_invalid",
+        hint=hint
+        or "Check the SSH host, user, port, private key and host key of the Unraid integration; see docs/setup/unraid.md.",
+    )
+
+
+def _host_from_url(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    text = value.strip()
+    try:
+        parsed = urlsplit(text if "://" in text else f"//{text}")
+    except ValueError:
+        return ""
+    return parsed.hostname or ""
+
+
+def _validated_host(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise _config_invalid("the SSH host is missing. Set SSH host or a URL with a host.")
+    host = value
+    if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in host):
+        raise _config_invalid("the SSH host must not contain whitespace or control characters.")
+    if host.startswith("-"):
+        raise _config_invalid("the SSH host must not start with '-'.")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if ":" in host:
+        try:
+            parsed = ipaddress.ip_address(host)
+        except ValueError as error:
+            raise _config_invalid("the SSH host must be a plain hostname or IP address, not host:port.") from error
+        if not isinstance(parsed, ipaddress.IPv6Address):
+            raise _config_invalid("the SSH host must be a plain hostname or IP address.")
+        return str(parsed)
+    if len(host) > 253 or host.startswith(".") or ".." in host or "@" in host or "/" in host:
+        raise _config_invalid("the SSH host must be a plain hostname or IP address.")
+    if any(not _HOST_LABEL_RE.match(label) for label in host.split(".")):
+        raise _config_invalid("the SSH host must be a plain hostname or IP address without shell characters.")
+    return host
+
+
+def _validated_user(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise _config_invalid("the SSH user is missing.")
+    if value.startswith("-") or not _USER_RE.match(value):
+        raise _config_invalid("the SSH user may only contain letters, digits, '.', '_' and '-'.")
+    return value
+
+
+def _validated_port(value: Any) -> int:
+    if value in (None, ""):
+        return 22
+    if isinstance(value, bool):
+        raise _config_invalid("the SSH port must be a whole number from 1 to 65535.")
+    port: int
+    if isinstance(value, int):
+        port = value
+    elif isinstance(value, float):
+        if not value.is_integer():
+            raise _config_invalid("the SSH port must be a whole number from 1 to 65535.")
+        port = int(value)
+    elif isinstance(value, str) and value.strip().isdigit():
+        port = int(value.strip())
+    else:
+        raise _config_invalid("the SSH port must be a whole number from 1 to 65535.")
+    if not 1 <= port <= 65535:
+        raise _config_invalid("the SSH port must be a whole number from 1 to 65535.")
+    return port
+
+
+def _validated_secret(config: dict[str, Any], name: str, what: str) -> str:
+    value = config.get(name)
+    if not isinstance(value, str) or not value.strip():
+        raise _config_invalid(f"{what} is missing.")
+    if "\x00" in value:
+        raise _config_invalid(f"{what} contains a NUL character.")
+    return value
+
+
+def _known_hosts_line(value: Any, host: str, port: int) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _config_invalid("the SSH host key is missing.")
+    line = value.strip()
+    if any(character in "\r\n" or ord(character) < 32 or ord(character) == 127 for character in line):
+        raise _config_invalid("the SSH host key must be one known_hosts line with no line breaks.")
+    tokens = line.split()
+    if tokens and tokens[0].startswith(_OPENSSH_KEY_PREFIXES):
+        pattern = f"[{host}]:{port}" if port != 22 else host
+        line = f"{pattern} {line}"
+        tokens = line.split()
+    if len(tokens) < 3 or not tokens[1].startswith(_OPENSSH_KEY_PREFIXES):
+        raise _config_invalid(
+            "the SSH host key must be one known_hosts line (host, key type and key) or a bare public key line."
+        )
+    return line
+
+
+def validate_config(config: dict[str, Any]) -> SshConfig:
+    """Validate the transport fields before anything is spawned.
+
+    Refuses missing, malformed or option-like values so no config text can
+    become an extra ssh option, a shell fragment or a second destination.
+    """
+    if not isinstance(config, dict):
+        raise _config_invalid("the connection has no configuration to read.")
+    explicit_host = config.get("ssh_host")
+    if explicit_host not in (None, ""):
+        host = _validated_host(explicit_host)
+    else:
+        url_host = _host_from_url(config.get("url"))
+        if not url_host:
+            raise _config_invalid("the SSH host is missing. Set SSH host or a URL with a host.")
+        host = _validated_host(url_host)
+    user = _validated_user(config.get("ssh_user"))
+    port = _validated_port(config.get("ssh_port"))
+    private_key = _validated_secret(config, "ssh_private_key", "the SSH private key")
+    host_key = _known_hosts_line(config.get("ssh_host_key"), host, port)
+    return SshConfig(host=host, user=user, port=port, private_key=private_key, host_key=host_key)
+
+
+def build_ssh_argv(settings: SshConfig, *, key_path: str, known_hosts_path: str) -> list[str]:
+    """The fixed ssh argument array for one open-files call.
+
+    Every element is a constant, a path we created or a value validated by
+    :func:`validate_config`. No shell is used and no caller-supplied extra
+    argument can enter this list.
+    """
+    return [
+        SSH_BINARY,
+        "-o", "BatchMode=yes",
+        "-o", "IdentitiesOnly=yes",
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", f"ConnectTimeout={SSH_CONNECT_TIMEOUT_SECONDS}",
+        "-i", key_path,
+        "-o", f"UserKnownHostsFile={known_hosts_path}",
+        "-o", "GlobalKnownHostsFile=/dev/null",
+        "-o", "PreferredAuthentications=publickey",
+        "-o", "PasswordAuthentication=no",
+        "-o", "KbdInteractiveAuthentication=no",
+        "-T",
+        "-p", str(settings.port),
+        f"{settings.user}@{settings.host}",
+        FORCED_COMMAND,
+    ]
+
+
+def build_ssh_command(config: dict[str, Any], *, key_path: str, known_hosts_path: str) -> list[str]:
+    """Validate the config and return the argument array without spawning anything."""
+    return build_ssh_argv(validate_config(config), key_path=key_path, known_hosts_path=known_hosts_path)
+
+
+def _write_secret_file(content: str, paths: list[str]) -> str:
+    fd, path = tempfile.mkstemp(prefix="unraid-open-files-", suffix=".tmp")
+    paths.append(path)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+    except BaseException:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+    return path
+
+
+async def _spawn(argv: list[str]) -> Any:
+    try:
+        return await asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except (OSError, NotImplementedError) as error:
+        logger.warning("unraid open-files transport failed: spawn_failed")
+        raise AdapterError(
+            "The SSH client for the open-files helper could not be started.",
+            code="unraid_open_files_unavailable",
+            hint="Check that openssh-client is installed in the app image and that temporary key files can be created.",
+        ) from error
+
+
+def _kill(process: Any) -> None:
+    if getattr(process, "returncode", None) is not None:
+        return
+    try:
+        process.kill()
+    except ProcessLookupError:
+        pass
+
+
+async def _kill_process(process: Any) -> None:
+    _kill(process)
+    wait = getattr(process, "wait", None)
+    if wait is None:
+        return
+    try:
+        await asyncio.wait_for(wait(), _KILL_WAIT_SECONDS)
+    except (TimeoutError, ProcessLookupError):
+        pass
+
+
+async def _read_bounded(process: Any, stream: Any) -> tuple[bytes, bool]:
+    if stream is None:
+        return b"", False
+    chunks = bytearray()
+    while True:
+        chunk = await stream.read(_READ_CHUNK_BYTES)
+        if not chunk:
+            return bytes(chunks), False
+        chunks.extend(chunk)
+        if len(chunks) > MAX_OUTPUT_BYTES:
+            _kill(process)
+            return bytes(chunks), True
+
+
+async def _collect(process: Any) -> tuple[bytes, bytes, bool]:
+    out_task = asyncio.create_task(_read_bounded(process, getattr(process, "stdout", None)))
+    err_task = asyncio.create_task(_read_bounded(process, getattr(process, "stderr", None)))
+    try:
+        (stdout, out_over), (stderr, err_over) = await asyncio.gather(out_task, err_task)
+    except BaseException:
+        out_task.cancel()
+        err_task.cancel()
+        raise
+    return stdout, stderr, out_over or err_over
+
+
+async def _run_ssh(argv: list[str]) -> tuple[bytes, bytes, int, bool]:
+    process = await _spawn(argv)
+
+    async def finish() -> tuple[bytes, bytes, int, bool]:
+        stdout, stderr, overflow = await _collect(process)
+        code = await process.wait()
+        if code is None:
+            code = process.returncode
+        if not isinstance(code, int):
+            code = 1
+        return stdout, stderr, code, overflow
+
+    try:
+        return await asyncio.wait_for(finish(), SSH_TIMEOUT_SECONDS)
+    except TimeoutError:
+        await _kill_process(process)
+        logger.warning("unraid open-files transport failed: timeout")
+        raise AdapterError(
+            f"The Unraid open-files helper did not answer within {SSH_TIMEOUT_SECONDS:g} seconds.",
+            code="unraid_open_files_timeout",
+            hint=(
+                "Check that the host is reachable, the forced SSH command is installed and the key is "
+                "accepted; see docs/setup/unraid.md."
+            ),
+        ) from None
+    except OSError as error:
+        await _kill_process(process)
+        logger.warning("unraid open-files transport failed: io_error")
+        raise AdapterError(
+            "The SSH client for the open-files helper stopped unexpectedly.",
+            code="unraid_open_files_unavailable",
+            hint="Check that the host is reachable and the forced SSH command is installed; see docs/setup/unraid.md.",
+        ) from error
+
+
 async def snapshot(config: dict[str, Any], ctx: Context) -> OpenFiles:
     """Read the current open-files snapshot for one Unraid connection.
 
-    The forced-command SSH transport lands in a later slice. Until it is
-    wired in this raises an actionable :class:`AdapterError` instead of
-    pretending the host has no open files; the widget already calls here, so
-    only this body changes when the transport arrives.
+    This is the single entry point the ``open_files`` widget calls. Config is
+    validated before anything spawns; the private key and the expected host
+    key live only in short-lived 0600 files removed in ``finally``.
     """
-    _ = (config, ctx)
-    raise AdapterError(
-        "The Unraid open-files helper transport is not configured yet.",
-        code="unraid_open_files_unavailable",
-        hint=(
-            "Configure the restricted open-files helper connection on the Unraid integration; "
-            "the card cannot read open files without it."
-        ),
-    )
+    _ = ctx
+    try:
+        settings = validate_config(config)
+    except AdapterError:
+        logger.warning("unraid open-files transport failed: config_invalid")
+        raise
+    paths: list[str] = []
+    try:
+        try:
+            key_path = _write_secret_file(settings.private_key, paths)
+            known_hosts_path = _write_secret_file(settings.host_key + "\n", paths)
+        except OSError as error:
+            logger.warning("unraid open-files transport failed: temp_file_error")
+            raise AdapterError(
+                "The open-files helper key files could not be prepared.",
+                code="unraid_open_files_unavailable",
+                hint="Check that the app's temporary directory is writable; see docs/setup/unraid.md.",
+            ) from error
+        argv = build_ssh_argv(settings, key_path=key_path, known_hosts_path=known_hosts_path)
+        stdout, stderr, returncode, overflow = await _run_ssh(argv)
+        if overflow:
+            logger.warning("unraid open-files transport failed: output_too_large")
+            raise _too_large(f"output exceeds {MAX_OUTPUT_BYTES} bytes.")
+        try:
+            return parse_command_result(stdout, stderr, returncode)
+        except AdapterError as error:
+            logger.warning("unraid open-files helper failed: %s", error.code)
+            raise
+    finally:
+        for path in paths:
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
 
 
 def parse_command_result(
@@ -292,12 +624,13 @@ def parse_command_result(
     *,
     max_bytes: int = MAX_OUTPUT_BYTES,
 ) -> OpenFiles:
-    """Validate the result shape the later SSH transport will hand over.
+    """Validate the result shape the SSH transport hands over.
 
-    The transport owns spawning ssh and enforcing :data:`SSH_TIMEOUT_SECONDS`.
-    It passes the raw ``stdout``/``stderr`` (bytes or str) and the exit status
-    here; a non-zero exit or an empty answer with diagnostics is an
-    :class:`AdapterError`, never an empty healthy list.
+    The transport owns spawning ssh and enforcing :data:`SSH_TIMEOUT_SECONDS`
+    and :data:`MAX_OUTPUT_BYTES`. It passes the raw ``stdout``/``stderr``
+    (bytes or str) and the exit status here; a non-zero exit or an empty
+    answer with diagnostics is an :class:`AdapterError`, never an empty
+    healthy list.
     """
     out_text = _to_text(stdout, "stdout", max_bytes)
     err_text = _to_text(stderr, "stderr", max_bytes)
