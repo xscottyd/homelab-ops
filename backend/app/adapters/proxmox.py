@@ -80,6 +80,14 @@ class ProxmoxAdapter(Adapter):
             options=(Field("show_stopped", "Show stopped guests", type="bool", default=True),),
         ),
         WidgetType(
+            kind="storage",
+            label="Node storage",
+            description="Storage datastores on every node: type, content, usage and state.",
+            renderer="list",
+            default_size=(4, 4),
+            refresh_seconds=60,
+        ),
+        WidgetType(
             kind="summary",
             label="Cluster summary",
             description="Running guests and nodes in one number.",
@@ -194,6 +202,9 @@ class ProxmoxAdapter(Adapter):
                 hint="With Privilege Separation on, the token needs its own permission: "
                      "Sys.Audit on /nodes, and VM.Audit on /vms for the guests.",
             )
+        if widget_kind == "storage":
+            entries = await self._get(config, ctx, "/cluster/resources?type=storage") or []
+            return storage_of(entries if isinstance(entries, list) else [], nodes)
         if widget_kind == "node":
             wanted = str(options.get("node") or "").strip()
             node = next((n for n in nodes if not wanted or n.get("node") == wanted), None)
@@ -325,6 +336,29 @@ class ProxmoxAdapter(Adapter):
     def demo(self, widget_kind: str, options: dict[str, Any], tick: int) -> WidgetData:
         if widget_kind == "guest":
             return containers_one.demo_card(str(options.get("which") or "pve-101"), tick, disk=False)
+        if widget_kind == "storage":
+            gib = 1024 ** 3
+            local_total, local_pct = 100 * gib, fake.walk("pve-local-pct", tick, 20, 30, period=900)
+            lvm_total, lvm_pct = 200 * gib, fake.walk("pve-lvm-pct", tick, 45, 60, period=900)
+            backup_total = 4 * 1024 * gib
+            backup_used = round(backup_total * fake.walk("pve-backup-pct", tick, 55, 68, period=1800) / 100)
+            return storage_of(
+                [
+                    {"type": "storage", "storage": "local", "node": "pve-a", "plugintype": "dir",
+                     "content": "iso,vztmpl,backup", "status": "available", "active": 1, "enabled": 1,
+                     "shared": 0, "used": round(local_total * local_pct / 100), "maxdisk": local_total},
+                    {"type": "storage", "storage": "local-lvm", "node": "pve-a", "plugintype": "lvmthin",
+                     "content": "images,rootdir", "status": "available", "active": 1, "enabled": 1,
+                     "shared": 0, "used": round(lvm_total * lvm_pct / 100), "maxdisk": lvm_total},
+                    {"type": "storage", "storage": "nas-backups", "node": "pve-a", "plugintype": "nfs",
+                     "content": "backup", "status": "available", "active": 1, "enabled": 1,
+                     "shared": 1, "used": backup_used, "maxdisk": backup_total},
+                    {"type": "storage", "storage": "nas-backups", "node": "pve-b", "plugintype": "nfs",
+                     "content": "backup", "status": "available", "active": 1, "enabled": 1,
+                     "shared": 1, "used": backup_used, "maxdisk": backup_total},
+                ],
+                [{"node": "pve-a", "status": "online"}, {"node": "pve-b", "status": "online"}],
+            )
         cpu = fake.walk("pve-cpu", tick, 8, 41)
         memory = fake.walk("pve-mem", tick, 55, 68, period=600)
         if widget_kind == "node":
@@ -355,6 +389,195 @@ class ProxmoxAdapter(Adapter):
         if widget_kind == "summary":
             return WidgetData(primary={"label": "Running guests", "value": running, "unit": f"/ {len(guests)}"}, secondary=[{"label": "Nodes", "value": 1}, {"label": "Online", "value": 1}], metrics={"running": float(running)})
         return WidgetData(items=items, secondary=[{"label": "Running", "value": running}, {"label": "Total", "value": len(guests)}], metrics={"running": float(running)})
+
+
+#: How many datastores the storage card lists at once, and how many content
+#: names one row spells out before it says how many more there are.
+MAX_DATASTORES = 50
+MAX_CONTENT_NAMES = 5
+
+
+def _json_number(value: Any) -> float | None:
+    """A real number from the API, or None for missing, null or non-numeric."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _json_flag(value: Any) -> bool | None:
+    """A 0/1 or true/false flag, or None when the field does not say."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in ("1", "true", "yes"):
+        return True
+    if text in ("0", "false", "no"):
+        return False
+    return None
+
+
+def _content_names(entry: dict[str, Any]) -> list[str]:
+    content = entry.get("content")
+    if isinstance(content, str):
+        names = [part.strip() for part in content.split(",")]
+    elif isinstance(content, (list, tuple)):
+        names = [str(part).strip() for part in content]
+    else:
+        return []
+    return [name for name in names if name]
+
+
+def _bounded_content(names: list[str]) -> str:
+    if not names:
+        return "?"
+    shown = names[:MAX_CONTENT_NAMES]
+    more = len(names) - len(shown)
+    return ", ".join(shown) + (f" (+{more})" if more else "")
+
+
+def _entry_total(entry: dict[str, Any]) -> float | None:
+    total = _json_number(entry.get("total"))
+    return total if total is not None else _json_number(entry.get("maxdisk"))
+
+
+def _storage_offline(entry: dict[str, Any], node_online: bool | None) -> bool:
+    if node_online is False:
+        return True
+    if _json_flag(entry.get("active")) is False:
+        return True
+    status = entry.get("status")
+    return isinstance(status, str) and bool(status.strip()) and status.strip().lower() != "available"
+
+
+def storage_of(entries: list[dict[str, Any]], nodes: list[dict[str, Any]]) -> WidgetData:
+    """The cluster's datastores, grouped by name across the nodes that carry them.
+
+    Reads storage entries from ``/cluster/resources?type=storage`` and node
+    state from ``/nodes``. A shared datastore is reported once per node and is
+    counted once; a local datastore is summed over its nodes. Offline,
+    disabled, unknown and a genuine zero stay distinct.
+    """
+    node_status = {
+        str(node.get("node")): node.get("status")
+        for node in nodes if isinstance(node, dict) and node.get("node") is not None
+    }
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        kind = entry.get("type")
+        if kind is not None and str(kind) != "storage":
+            continue
+        name = str(entry.get("storage") or "").strip()
+        if not name:
+            continue
+        groups.setdefault(name, []).append(entry)
+    names = sorted(groups)
+    shown = names[:MAX_DATASTORES]
+    items: list[dict[str, Any]] = []
+    overall = "ok"
+    for name in shown:
+        group = groups[name]
+        node_names = sorted({
+            str(entry.get("node")).strip() for entry in group
+            if entry.get("node") is not None and str(entry.get("node")).strip()
+        })
+        offlines: list[bool] = []
+        for entry in group:
+            node_name = str(entry.get("node") or "")
+            node_online = node_status.get(node_name) == "online" if node_name in node_status else None
+            offlines.append(_storage_offline(entry, node_online))
+        offline = any(offlines)
+        enabled_flags = [_json_flag(entry.get("enabled")) for entry in group]
+        disabled = any(flag is False for flag in enabled_flags)
+        active_flags = [_json_flag(entry.get("active")) for entry in group]
+        shared_flags = [flag for flag in (_json_flag(entry.get("shared")) for entry in group) if flag is not None]
+        shared: bool | None = any(shared_flags) if shared_flags else None
+        used_values = [_json_number(entry.get("used")) for entry in group]
+        total_values = [_entry_total(entry) for entry in group]
+        if shared is True:
+            # One backing store reported on every node it is mounted on.
+            used = next((value for value in used_values if value is not None), None)
+            total = next((value for value in total_values if value is not None), None)
+        else:
+            used = None if any(value is None for value in used_values) else sum(
+                value for value in used_values if value is not None
+            )
+            total = None if any(value is None for value in total_values) else sum(
+                value for value in total_values if value is not None
+            )
+        avail = max(0.0, total - used) if used is not None and total is not None else None
+        share = percent(used, total)
+        types = sorted({
+            str(entry.get("plugintype") or (entry.get("type") if entry.get("type") not in (None, "storage") else "") or "").strip()
+            for entry in group
+        } - {""})
+        type_text = ", ".join(types) if types else "?"
+        contents: list[str] = []
+        for entry in group:
+            for content_name in _content_names(entry):
+                if content_name not in contents:
+                    contents.append(content_name)
+        content_text = _bounded_content(contents)
+        status_present = any(
+            isinstance(entry.get("status"), str) and str(entry.get("status")).strip() for entry in group
+        )
+        active_true = any(flag is True for flag in active_flags)
+        active_false = any(flag is False for flag in active_flags)
+        state_known = offline or active_true or active_false or status_present
+        if offline:
+            row_status = "bad"
+            overall = "bad"
+            active_text = "offline"
+        elif disabled:
+            row_status = "warn"
+            if overall == "ok":
+                overall = "warn"
+            active_text = "active on some nodes" if active_true and active_false else (
+                "active" if active_true else ("inactive" if active_false else "active?")
+            )
+        elif not state_known:
+            row_status = "unknown"
+            active_text = "active?"
+        else:
+            row_status = status_from_percent(share)
+            if row_status == "bad":
+                overall = "bad"
+            elif row_status == "warn" and overall == "ok":
+                overall = "warn"
+            active_text = "active on some nodes" if active_true and active_false else (
+                "active" if active_true else ("inactive" if active_false else "active?")
+            )
+        enabled_text = "disabled" if disabled else (
+            "enabled" if any(flag is True for flag in enabled_flags) else "enabled?"
+        )
+        shared_text = "shared" if shared is True else ("not shared" if shared is False else "shared?")
+        node_text = ", ".join(node_names) if node_names else "?"
+        used_text = human_bytes(used) if used is not None else "?"
+        total_text = human_bytes(total) if total is not None else "?"
+        avail_text = human_bytes(avail) if avail is not None else "?"
+        item: dict[str, Any] = {
+            "id": f"storage/{name}",
+            "title": name,
+            "subtitle": f"{node_text} · {type_text} · {content_text} · {used_text} / {total_text} · "
+                        f"{avail_text} free · {', '.join((active_text, enabled_text, shared_text))}",
+            "status": row_status,
+        }
+        if share is not None:
+            item["value"] = f"{share:.1f} %"
+            item["progress"] = share
+        else:
+            item["value"] = "?"
+        items.append(item)
+    return WidgetData(
+        status=overall if items else "ok",
+        items=items,
+        meta={"total": len(names), "shown": len(items), "truncated": len(names) > len(items)},
+    )
 
 
 def map_of(nodes: list[dict[str, Any]], guests: list[dict[str, Any]], show_stopped: bool) -> WidgetData:

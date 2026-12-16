@@ -1,0 +1,74 @@
+{
+  "data": [
+    {
+      "id": "storage/pve-a/empty-store",
+      "type": "storage",
+      "storage": "empty-store",
+      "node": "pve-a",
+      "plugintype": "dir",
+      "content": "images",
+      "status": "available",
+      "active": 1,
+      "enabled": 1,
+      "shared": 0,
+      "used": 0,
+      "total": 107374182400
+    },
+    {
+      "id": "storage/pve-a/unknown-store",
+      "type": "storage",
+      "storage": "unknown-store",
+      "node": "pve-a",
+      "plugintype": "dir",
+      "content": "images,rootdir",
+      "status": "available",
+      "active": 1,
+      "enabled": 1,
+      "shared": 0,
+      "used": null,
+      "maxdisk": 536870912000
+    },
+    {
+      "id": "storage/pve-a/offline-store",
+      "type": "storage",
+      "storage": "offline-store",
+      "node": "pve-a",
+      "plugintype": "nfs",
+      "content": "backup",
+      "status": "unavailable",
+      "active": 0,
+      "enabled": 1,
+      "shared": 1,
+      "used": 107374182400,
+      "maxdisk": 1073741824000
+    },
+    {
+      "id": "storage/pve-a/disabled-store",
+      "type": "storage",
+      "storage": "disabled-store",
+      "node": "pve-a",
+      "plugintype": "dir",
+      "content": "iso",
+      "status": "available",
+      "active": 1,
+      "enabled": 0,
+      "shared": 0,
+      "used": 107374182400,
+      "maxdisk": 1073741824000
+    },
+    {
+      "id": "storage/pve-b/node-down-store",
+      "type": "storage",
+      "storage": "node-down-store",
+      "node": "pve-b",
+      "plugintype": "nfs",
+      "content": "backup",
+      "status": "available",
+      "active": 1,
+      "enabled": 1,
+      "shared": 1,
+      "used": 10737418240,
+      "maxdisk": 107374182400
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "data": [
+    {
+      "id": "storage/pve-a/local",
+      "type": "storage",
+      "storage": "local",
+      "node": "pve-a",
+      "plugintype": "dir",
+      "content": "iso,vztmpl,backup",
+      "status": "available",
+      "active": 1,
+      "enabled": 1,
+      "shared": 0,
+      "used": 10737418240,
+      "maxdisk": 107374182400
+    },
+    {
+      "id": "storage/pve-b/local",
+      "type": "storage",
+      "storage": "local",
+      "node": "pve-b",
+      "plugintype": "dir",
+      "content": "iso,vztmpl,backup",
+      "status": "available",
+      "active": 1,
+      "enabled": 1,
+      "shared": 0,
+      "used": 21474836480,
+      "maxdisk": 107374182400
+    },
+    {
+      "id": "storage/pve-a/local-lvm",
+      "type": "storage",
+      "storage": "local-lvm",
+      "node": "pve-a",
+      "plugintype": "lvmthin",
+      "content": "images,rootdir",
+      "status": "available",
+      "active": 1,
+      "enabled": 1,
+      "shared": 0,
+      "used": 26843545600,
+      "maxdisk": 107374182400
+    },
+    {
+      "id": "storage/pve-a/nas-backups",
+      "type": "storage",
+      "storage": "nas-backups",
+      "node": "pve-a",
+      "plugintype": "nfs",
+      "content": "backup",
+      "status": "available",
+      "active": 1,
+      "enabled": 1,
+      "shared": 1,
+      "used": 2199023255552,
+      "maxdisk": 4398046511104
+    },
+    {
+      "id": "storage/pve-b/nas-backups",
+      "type": "storage",
+      "storage": "nas-backups",
+      "node": "pve-b",
+      "plugintype": "nfs",
+      "content": "backup",
+      "status": "available",
+      "active": 1,
+      "enabled": 1,
+      "shared": 1,
+      "used": 2199023255552,
+      "maxdisk": 4398046511104
+    }
+  ]
+}

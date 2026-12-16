@@ -1,0 +1,6 @@
+{
+  "data": [
+    {"node": "pve-a", "status": "online", "cpu": 0.12, "mem": 4, "maxmem": 8, "uptime": 86400},
+    {"node": "pve-b", "status": "offline"}
+  ]
+}
