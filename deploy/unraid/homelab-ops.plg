@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "homelab-ops">
 <!ENTITY author "xscottyd">
-<!ENTITY version "2026.12.16.1">
+<!ENTITY version "2026.12.16.2">
 <!ENTITY launch "Settings/homelab-ops">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/xscottyd/homelab-ops/feat/homelab-ops/deploy/unraid/homelab-ops.plg">
 <!ENTITY project "https://github.com/xscottyd/homelab-ops">
@@ -10,6 +10,9 @@
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="tower" min="6.12.0" pluginURL="&pluginURL;" project="&project;" readme="&readme;">
 <CHANGES>
+### 2026.12.16.2
+- The installed files carry SHA256 checksums, so re-installing the plugin replaces an older `rc.homelab-ops`, `open-files.php` and `router.php` on disk (the plugin manager otherwise keeps an existing file).
+
 ### 2026.12.16.1
 - Certificate discovery falls back to Unraid's own bundle under `/boot/config/ssl/certs` (e.g. `HOST_unraid_bundle.pem`) when nginx carries no `ssl_certificate` directive (webGUI TLS switched off).
 - A failed service start is logged and no longer fails the plugin installation; PATH is set explicitly for the rc and install scripts.
@@ -378,6 +381,7 @@ $payload = array(
 ksort($payload);
 homelab_ops_json_response(200, $payload);
 ]]></INLINE>
+<SHA256>e65cc0d57e974a9d70b5a53b90bfbc59d6f18e23fe5239c0afe4e54b824802f4</SHA256>
 </FILE>
 <FILE Name="/usr/local/emhttp/plugins/homelab-ops/router.php">
 <INLINE><![CDATA[<?php
@@ -399,6 +403,7 @@ header('Cache-Control: no-store');
 echo json_encode(array('error' => 'not_found'), JSON_UNESCAPED_SLASHES) . "\n";
 return true;
 ]]></INLINE>
+<SHA256>2ee83e7c2c7497245761c679fec11635b8c20a32703443485cb83f7dd8eae2a4</SHA256>
 </FILE>
 <FILE Name="/etc/rc.d/rc.homelab-ops" Mode="0755">
 <INLINE><![CDATA[#!/bin/sh
@@ -707,6 +712,7 @@ case "${1:-}" in
         ;;
 esac
 ]]></INLINE>
+<SHA256>7b604172e61f83b811f3bb0ac878d6e61d920c7a77ab7a7485c805fdd9c8604e</SHA256>
 </FILE>
 <FILE Run="/bin/bash">
 <INLINE><![CDATA[#!/bin/bash
