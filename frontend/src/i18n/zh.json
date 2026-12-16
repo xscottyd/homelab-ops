@@ -1215,7 +1215,17 @@
       "step": "请以 {{step}} 为步长，从 {{from}} 开始计算。"
     },
     "reallyTitle": "确定吗？",
-    "reallyBody": "此操作被标记为危险。再点击一次 {{name}} 才会运行。"
+    "reallyBody": "此操作被标记为危险。再点击一次 {{name}} 才会运行。",
+    "openInService": "在服务中打开",
+    "actionError": {
+      "step_up_required": "在执行此控制操作前请确认密码。",
+      "control_needs_session": "控制操作需要已登录的浏览器会话，而不是自助终端或共享屏幕。",
+      "forbidden": "你可以查看此面板，但不能在其上执行操作。",
+      "target_not_bound": "这张卡片已不再提供该目标。请刷新面板后重试。",
+      "no_such_action": "这张卡片已不再提供该操作。",
+      "idempotency_key_required": "操作请求不完整。请重试。",
+      "generic": "无法执行该操作。"
+    }
   },
   "widget": {
     "remove": {
@@ -3302,5 +3312,32 @@
     "tick": "勾选 {{text}}",
     "untick": "重新打开 {{text}}",
     "untitled": "无标题笔记"
+  },
+  "stepUp": {
+    "title": "确认密码",
+    "body": "控制操作需要重新确认。请再次输入密码以继续。",
+    "password": "密码",
+    "code": "身份验证器代码（可选）",
+    "codePlaceholder": "123456",
+    "codeHelp": "来自身份验证器应用的六位数字。未开启双重验证时可留空。",
+    "note": "密码仅在此处校验，密码和代码都不会写入日志。",
+    "submit": "确认",
+    "confirmed": "已确认。有效期为 {{time}}。",
+    "expiresIn": "将在 {{time}} 后过期",
+    "noPassword": "此账户没有可确认的密码。",
+    "sessionRequired": "确认操作需要已登录的浏览器会话。",
+    "homeSession": "确认操作需要已登录的浏览器会话，而不是家庭网络登录。",
+    "failed": "无法完成确认。请重试。"
+  },
+  "actionJob": {
+    "state": {
+      "queued": "排队中",
+      "running": "运行中",
+      "succeeded": "成功",
+      "failed": "失败",
+      "interrupted": "已中断"
+    },
+    "actor": "操作者 {{actor}}",
+    "interrupted": "无人知道远端是否已完成此操作。重试前请检查该服务。"
   }
 }

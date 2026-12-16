@@ -1215,7 +1215,17 @@
       "step": "Use passos de {{step}}, contados a partir de {{from}}."
     },
     "reallyTitle": "Tem certeza?",
-    "reallyBody": "Esta ação está marcada como perigosa. Pressione {{name}} mais uma vez para executar."
+    "reallyBody": "Esta ação está marcada como perigosa. Pressione {{name}} mais uma vez para executar.",
+    "openInService": "Abrir no serviço",
+    "actionError": {
+      "step_up_required": "Confirme sua senha antes de executar esta ação de controle.",
+      "control_needs_session": "Ações de controle exigem uma sessão de navegador conectada, não um quiosque ou tela compartilhada.",
+      "forbidden": "Você pode ver este painel, mas não agir nele.",
+      "target_not_bound": "Este cartão não oferece mais esse alvo. Atualize o painel e tente novamente.",
+      "no_such_action": "Este cartão não oferece mais essa ação.",
+      "idempotency_key_required": "O pedido de ação estava incompleto. Tente novamente.",
+      "generic": "Não foi possível executar a ação."
+    }
   },
   "widget": {
     "remove": {
@@ -3302,5 +3312,32 @@
     "tick": "Marcar {{text}}",
     "untick": "Reabrir {{text}}",
     "untitled": "Nota sem título"
+  },
+  "stepUp": {
+    "title": "Confirme sua senha",
+    "body": "Ações de controle pedem uma confirmação recente. Digite sua senha novamente para continuar.",
+    "password": "Senha",
+    "code": "Código do autenticador (opcional)",
+    "codePlaceholder": "123456",
+    "codeHelp": "Seis dígitos do app autenticador. Deixe vazio se a autenticação em dois fatores estiver desligada.",
+    "note": "A senha só é verificada aqui. Nem ela nem o código são gravados nos logs.",
+    "submit": "Confirmar",
+    "confirmed": "Confirmado. Válido por {{time}}.",
+    "expiresIn": "Expira em {{time}}",
+    "noPassword": "Esta conta não tem senha para confirmar.",
+    "sessionRequired": "Confirmar uma ação exige uma sessão de navegador conectada.",
+    "homeSession": "Confirmar uma ação exige uma sessão de navegador conectada, não um acesso pela rede doméstica.",
+    "failed": "Não foi possível concluir a confirmação. Tente novamente."
+  },
+  "actionJob": {
+    "state": {
+      "queued": "Na fila",
+      "running": "Em execução",
+      "succeeded": "Concluído",
+      "failed": "Falhou",
+      "interrupted": "Interrompido"
+    },
+    "actor": "Por {{actor}}",
+    "interrupted": "Ninguém sabe se o lado remoto terminou esta ação. Verifique o serviço antes de tentar de novo."
   }
 }

@@ -1215,7 +1215,17 @@
       "step": "Saisissez par pas de {{step}}, à partir de {{from}}."
     },
     "reallyTitle": "Vraiment ?",
-    "reallyBody": "Cette action est marquée comme dangereuse. Appuyez encore une fois sur « {{name}} » pour l’exécuter."
+    "reallyBody": "Cette action est marquée comme dangereuse. Appuyez encore une fois sur « {{name}} » pour l’exécuter.",
+    "openInService": "Ouvrir dans le service",
+    "actionError": {
+      "step_up_required": "Confirmez votre mot de passe avant d’exécuter cette action de contrôle.",
+      "control_needs_session": "Les actions de contrôle demandent une session de navigateur ouverte, pas un kiosque ni un écran partagé.",
+      "forbidden": "Vous pouvez voir ce tableau, mais pas agir dessus.",
+      "target_not_bound": "Cette carte ne propose plus cette cible. Rechargez le tableau et réessayez.",
+      "no_such_action": "Cette carte ne propose plus cette action.",
+      "idempotency_key_required": "La demande d’action était incomplète. Réessayez.",
+      "generic": "L’action n’a pas pu s’exécuter."
+    }
   },
   "widget": {
     "remove": {
@@ -3302,5 +3312,32 @@
     "tick": "Cocher {{text}}",
     "untick": "Rouvrir {{text}}",
     "untitled": "Note sans titre"
+  },
+  "stepUp": {
+    "title": "Confirmez votre mot de passe",
+    "body": "Les actions de contrôle demandent une confirmation récente. Saisissez à nouveau votre mot de passe pour continuer.",
+    "password": "Mot de passe",
+    "code": "Code d’authentification (facultatif)",
+    "codePlaceholder": "123456",
+    "codeHelp": "Six chiffres de votre application d’authentification. Laissez vide si l’authentification à deux facteurs est désactivée.",
+    "note": "Le mot de passe est seulement vérifié ici. Ni lui ni le code ne sont écrits dans les journaux.",
+    "submit": "Confirmer",
+    "confirmed": "Confirmé. Valable pendant {{time}}.",
+    "expiresIn": "Expire dans {{time}}",
+    "noPassword": "Ce compte n’a pas de mot de passe à confirmer.",
+    "sessionRequired": "Confirmer une action demande une session de navigateur ouverte.",
+    "homeSession": "Confirmer une action demande une session de navigateur ouverte, pas une connexion depuis le réseau domestique.",
+    "failed": "La confirmation n’a pas pu aboutir. Réessayez."
+  },
+  "actionJob": {
+    "state": {
+      "queued": "En attente",
+      "running": "En cours",
+      "succeeded": "Réussi",
+      "failed": "Échoué",
+      "interrupted": "Interrompu"
+    },
+    "actor": "Par {{actor}}",
+    "interrupted": "Personne ne sait si le côté distant a terminé cette action. Vérifiez le service avant de réessayer."
   }
 }

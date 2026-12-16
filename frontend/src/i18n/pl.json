@@ -1247,7 +1247,17 @@
       "step": "Używaj kroków co {{step}}, licząc od {{from}}."
     },
     "reallyTitle": "Na pewno?",
-    "reallyBody": "Ta akcja jest oznaczona jako niebezpieczna. Naciśnij {{name}} jeszcze raz, aby ją uruchomić."
+    "reallyBody": "Ta akcja jest oznaczona jako niebezpieczna. Naciśnij {{name}} jeszcze raz, aby ją uruchomić.",
+    "openInService": "Otwórz w usłudze",
+    "actionError": {
+      "step_up_required": "Potwierdź hasło przed wykonaniem tej akcji sterującej.",
+      "control_needs_session": "Akcje sterujące wymagają zalogowanej sesji przeglądarki, a nie kiosku ani wspólnego ekranu.",
+      "forbidden": "Możesz oglądać tę tablicę, ale nie działać na niej.",
+      "target_not_bound": "Ta karta nie oferuje już tego celu. Odśwież tablicę i spróbuj ponownie.",
+      "no_such_action": "Ta karta nie oferuje już tej akcji.",
+      "idempotency_key_required": "Żądanie akcji było niepełne. Spróbuj ponownie.",
+      "generic": "Nie udało się wykonać akcji."
+    }
   },
   "widget": {
     "remove": {
@@ -3464,5 +3474,32 @@
     "tick": "Odhacz {{text}}",
     "untick": "Otwórz ponownie {{text}}",
     "untitled": "Notatka bez tytułu"
+  },
+  "stepUp": {
+    "title": "Potwierdź hasło",
+    "body": "Akcje sterujące wymagają świeżego potwierdzenia. Wpisz hasło ponownie, aby kontynuować.",
+    "password": "Hasło",
+    "code": "Kod z aplikacji uwierzytelniającej (opcjonalnie)",
+    "codePlaceholder": "123456",
+    "codeHelp": "Sześć cyfr z aplikacji uwierzytelniającej. Zostaw puste, jeśli uwierzytelnianie dwuskładnikowe jest wyłączone.",
+    "note": "Hasło jest sprawdzane tylko tutaj. Ani ono, ani kod nie trafiają do dzienników.",
+    "submit": "Potwierdź",
+    "confirmed": "Potwierdzono. Ważne przez {{time}}.",
+    "expiresIn": "Wygasa za {{time}}",
+    "noPassword": "To konto nie ma hasła do potwierdzenia.",
+    "sessionRequired": "Potwierdzenie akcji wymaga zalogowanej sesji przeglądarki.",
+    "homeSession": "Potwierdzenie akcji wymaga zalogowanej sesji przeglądarki, a nie logowania z sieci domowej.",
+    "failed": "Nie udało się dokończyć potwierdzenia. Spróbuj ponownie."
+  },
+  "actionJob": {
+    "state": {
+      "queued": "W kolejce",
+      "running": "W toku",
+      "succeeded": "Powiodło się",
+      "failed": "Nie powiodło się",
+      "interrupted": "Przerwane"
+    },
+    "actor": "Przez {{actor}}",
+    "interrupted": "Nikt nie wie, czy druga strona zakończyła tę akcję. Sprawdź usługę, zanim spróbujesz ponownie."
   }
 }

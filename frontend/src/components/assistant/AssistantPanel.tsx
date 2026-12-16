@@ -12,7 +12,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 
-import { ApiError, del, get, post } from '../../api/client'
+import { ApiError, del, get, post, type ActionAnswer } from '../../api/client'
 import { tLabel } from '../../i18n/texts'
 import {
   factText,
@@ -322,7 +322,7 @@ function Panel({ open }: { open: boolean }) {
     setPressed((current) => ({ ...current, [key]: { step: next } }))
     if (next !== 'running') return
     try {
-      const result = await post<{ message: string }>(`/widgets/${proposal.card_id}/actions/${proposal.action}`, { params: proposal.params, via: 'assistant' })
+      const result = await post<ActionAnswer>(`/widgets/${proposal.card_id}/actions/${proposal.action}`, { params: proposal.params, via: 'assistant' })
       setPressed((current) => ({ ...current, [key]: { step: 'done', message: result.message } }))
     } catch (error) {
       setPressed((current) => ({ ...current, [key]: { step: 'failed', message: error instanceof ApiError ? error.message : t('errors.network') } }))

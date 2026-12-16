@@ -1215,7 +1215,17 @@
       "step": "Usa pasos de {{step}}, contados desde {{from}}."
     },
     "reallyTitle": "¿Seguro?",
-    "reallyBody": "Esta acción está marcada como peligrosa. Pulsa «{{name}}» otra vez para ejecutarla."
+    "reallyBody": "Esta acción está marcada como peligrosa. Pulsa «{{name}}» otra vez para ejecutarla.",
+    "openInService": "Abrir en el servicio",
+    "actionError": {
+      "step_up_required": "Confirma tu contraseña antes de ejecutar esta acción de control.",
+      "control_needs_session": "Las acciones de control necesitan una sesión de navegador iniciada, no un kiosco ni una pantalla compartida.",
+      "forbidden": "Puedes ver este tablero, pero no actuar en él.",
+      "target_not_bound": "Esta tarjeta ya no ofrece ese destino. Actualiza el tablero e inténtalo de nuevo.",
+      "no_such_action": "Esta tarjeta ya no ofrece esa acción.",
+      "idempotency_key_required": "La solicitud de acción estaba incompleta. Inténtalo de nuevo.",
+      "generic": "No se pudo ejecutar la acción."
+    }
   },
   "widget": {
     "remove": {
@@ -3302,5 +3312,32 @@
     "tick": "Marcar {{text}}",
     "untick": "Volver a abrir {{text}}",
     "untitled": "Nota sin título"
+  },
+  "stepUp": {
+    "title": "Confirma tu contraseña",
+    "body": "Las acciones de control necesitan una confirmación reciente. Introduce tu contraseña otra vez para continuar.",
+    "password": "Contraseña",
+    "code": "Código de autenticación (opcional)",
+    "codePlaceholder": "123456",
+    "codeHelp": "Seis dígitos de tu aplicación de autenticación. Déjalo vacío si la doble autenticación está desactivada.",
+    "note": "La contraseña solo se comprueba aquí. Ni ella ni el código se escriben en los registros.",
+    "submit": "Confirmar",
+    "confirmed": "Confirmado. Válido durante {{time}}.",
+    "expiresIn": "Caduca en {{time}}",
+    "noPassword": "Esta cuenta no tiene contraseña que confirmar.",
+    "sessionRequired": "Confirmar una acción necesita una sesión de navegador iniciada.",
+    "homeSession": "Confirmar una acción necesita una sesión de navegador iniciada, no un acceso desde la red doméstica.",
+    "failed": "No se pudo completar la confirmación. Inténtalo de nuevo."
+  },
+  "actionJob": {
+    "state": {
+      "queued": "En cola",
+      "running": "En curso",
+      "succeeded": "Correcto",
+      "failed": "Fallido",
+      "interrupted": "Interrumpido"
+    },
+    "actor": "Por {{actor}}",
+    "interrupted": "Nadie sabe si el lado remoto terminó esta acción. Comprueba el servicio antes de intentarlo de nuevo."
   }
 }

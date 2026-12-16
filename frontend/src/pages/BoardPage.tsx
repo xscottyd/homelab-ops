@@ -4,7 +4,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 
-import { ApiError, get, patch, post, put } from '../api/client'
+import { ApiError, actionIdempotencyKey, get, patch, post, put, type ActionAnswer } from '../api/client'
 import type { BoardSummary, BoardWithLive, DashboardPreferences, Integration } from '../api/types'
 import { ActionSheet, type PendingAction } from '../components/ActionSheet'
 import { BackgroundLayer } from '../components/BackgroundLayer'
@@ -466,9 +466,14 @@ export function BoardPage() {
     return () => window.clearTimeout(id)
   }, [previewData])
 
+  const submitAction = (widgetId: number, action: Action, idempotencyKey: string) =>
+    post<ActionAnswer>(`/widgets/${widgetId}/actions/${action.id}`, { params: action.params ?? {} }, {
+      headers: { 'Idempotency-Key': idempotencyKey },
+    })
+
   const runAction = async (widgetId: number, action: Action) => {
     try {
-      const result = await post<{ message: string }>(`/widgets/${widgetId}/actions/${action.id}`, { params: action.params ?? {} })
+      const result = await submitAction(widgetId, action, actionIdempotencyKey())
       // ⚠️ Adapters answer in English, the way they write every label, and the
       // card translates those by wording. The one sentence a button produces
       // was the exception: "Removed." stood in English on a German board, in
@@ -477,6 +482,18 @@ export function BoardPage() {
       // it is MeTube speaking, not nexdeck.
       setToast({ text: actionDoneText(result.message), level: 'ok' })
     } catch (failure) {
+      // A registered control action pressed without the sheet still needs the
+      // step-up; hand it to the sheet, which owns the confirmation and retry.
+      if (failure instanceof ApiError && failure.code === 'step_up_required') {
+        const widget = everyTile.find((one) => one.id === widgetId)
+        setPending({
+          widgetId,
+          action,
+          values: Object.fromEntries(unanswered(action).map((blank) => [blank.name, startingValue(blank)])),
+          link: widget?.link || undefined,
+        })
+        return
+      }
       setToast({ text: actionFailureText(t, i18n.language, failure), level: 'error' })
     }
   }
@@ -487,12 +504,22 @@ export function BoardPage() {
   useEffect(() => {
     runActionRef.current = runAction
   })
+  const everyTileRef = useRef(everyTile)
+  useEffect(() => {
+    everyTileRef.current = everyTile
+  })
   const onAction = useCallback((widgetId: number, action: Action) => {
     // ⚠️ A blank nobody filled in opens the sheet, whether or not the action
     // asked for a confirmation. Sent as it is, the server refuses it, and the
     // toast would be the first anybody heard that there was a choice to make.
     if (needsSheet(action)) {
-      setPending({ widgetId, action, values: Object.fromEntries(unanswered(action).map((blank) => [blank.name, startingValue(blank)])) })
+      const widget = everyTileRef.current.find((one) => one.id === widgetId)
+      setPending({
+        widgetId,
+        action,
+        values: Object.fromEntries(unanswered(action).map((blank) => [blank.name, startingValue(blank)])),
+        link: widget?.link || undefined,
+      })
     } else return runActionRef.current(widgetId, action)
   }, [])
   const onRefresh = useCallback((id: number) => void post(`/widgets/${id}/refresh`), [])
@@ -989,10 +1016,7 @@ export function BoardPage() {
         pending={pending}
         onChange={setPending}
         onCancel={() => setPending(null)}
-        onRun={async (widgetId, action) => {
-          await runAction(widgetId, action)
-          setPending(null)
-        }}
+        onRun={(widgetId, action, idempotencyKey) => submitAction(widgetId, action, idempotencyKey)}
       />
       <Confirm
         open={removing !== null}

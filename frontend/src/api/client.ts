@@ -2,12 +2,40 @@
  * The API client: one fetch wrapper, typed helpers, and the error shape the
  * server uses everywhere (``{code, message}``).
  */
+/** One durable control action job as the server exposes it. */
+export interface ActionJob {
+  id: number
+  user_id: number | null
+  actor: string
+  integration_id: number | null
+  action: string
+  target: string
+  risk: string
+  state: 'queued' | 'running' | 'succeeded' | 'failed' | 'interrupted' | string
+  remote_task_id: string
+  message: string
+  log_excerpt: string
+  error_code: string
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+/** The answer of a widget action: ordinary actions carry no job. */
+export interface ActionAnswer {
+  ok?: boolean
+  message: string
+  job?: ActionJob
+}
+
 export class ApiError extends Error {
   code: string
   status: number
   hint?: string
   /** Everything else the server put in the detail: a ticket, a count, a name. */
   detail: Record<string, unknown>
+  /** The durable job a control refusal or failure carries, when the server sent one. */
+  job?: ActionJob
 
   constructor(status: number, code: string, message: string, hint?: string, detail: Record<string, unknown> = {}) {
     super(message)
@@ -15,7 +43,18 @@ export class ApiError extends Error {
     this.code = code
     this.hint = hint
     this.detail = detail
+    const job = detail.job
+    if (job && typeof job === 'object' && !Array.isArray(job)) this.job = job as ActionJob
   }
+}
+
+/**
+ * A fresh idempotency key for one action attempt. The same key is reused when
+ * the press is retried after step-up; cancel or a new press makes a new one.
+ */
+export function actionIdempotencyKey(): string {
+  const random = globalThis.crypto?.randomUUID?.()
+  return random ? `action-${random}` : `action-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 }
 
 const BASE = ((globalThis as { __NEXDECK_BASE__?: string }).__NEXDECK_BASE__ ?? '') + '/api/v1'
@@ -218,7 +257,9 @@ export async function downloadGet(path: string, fallback: string): Promise<void>
 }
 
 export const get = <T>(path: string) => api<T>(path)
-export const post = <T>(path: string, json?: unknown) => api<T>(path, { method: 'POST', json })
+/** A POST, with optional extra headers such as the Idempotency-Key of an action. */
+export const post = <T>(path: string, json?: unknown, init?: { headers?: Record<string, string> }) =>
+  api<T>(path, { method: 'POST', json, headers: init?.headers })
 export const patch = <T>(path: string, json?: unknown) => api<T>(path, { method: 'PATCH', json })
 export const put = <T>(path: string, json?: unknown) => api<T>(path, { method: 'PUT', json })
 export const del = <T = void>(path: string, json?: unknown) => api<T>(path, { method: 'DELETE', json })

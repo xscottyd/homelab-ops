@@ -1215,7 +1215,17 @@
       "step": "Bitte in Schritten von {{step}} angeben, gezählt ab {{from}}."
     },
     "reallyTitle": "Wirklich?",
-    "reallyBody": "Diese Aktion ist als gefährlich markiert. Zum Ausführen noch einmal „{{name}}“ drücken."
+    "reallyBody": "Diese Aktion ist als gefährlich markiert. Zum Ausführen noch einmal „{{name}}“ drücken.",
+    "openInService": "Im Dienst öffnen",
+    "actionError": {
+      "step_up_required": "Bestätige dein Passwort, bevor du diese Steuerungsaktion ausführst.",
+      "control_needs_session": "Steuerungsaktionen brauchen eine angemeldete Browser-Sitzung, kein Kiosk oder geteiltes Display.",
+      "forbidden": "Du darfst dieses Board ansehen, aber nicht darauf handeln.",
+      "target_not_bound": "Dieses Ziel bietet die Karte gerade nicht mehr an. Lade das Board neu und versuche es noch einmal.",
+      "no_such_action": "Diese Karte bietet diese Aktion nicht mehr an.",
+      "idempotency_key_required": "Die Aktionsanfrage war unvollständig. Versuche es noch einmal.",
+      "generic": "Die Aktion ließ sich nicht ausführen."
+    }
   },
   "widget": {
     "remove": {
@@ -3302,5 +3312,32 @@
     "tick": "{{text}} abhaken",
     "untick": "{{text}} wieder öffnen",
     "untitled": "Notiz ohne Titel"
+  },
+  "stepUp": {
+    "title": "Passwort bestätigen",
+    "body": "Steuerungsaktionen brauchen eine frische Bestätigung. Gib dein Passwort noch einmal ein, um fortzufahren.",
+    "password": "Passwort",
+    "code": "Authenticator-Code (optional)",
+    "codePlaceholder": "123456",
+    "codeHelp": "Sechs Ziffern aus deiner Authenticator-App. Leer lassen, wenn die Zwei-Faktor-Anmeldung aus ist.",
+    "note": "Das Passwort wird nur hier geprüft. Weder es noch der Code werden in die Protokolle geschrieben.",
+    "submit": "Bestätigen",
+    "confirmed": "Bestätigt. Gültig für {{time}}.",
+    "expiresIn": "Läuft ab in {{time}}",
+    "noPassword": "Dieses Konto hat kein Passwort zum Bestätigen.",
+    "sessionRequired": "Zum Bestätigen einer Aktion ist eine angemeldete Browser-Sitzung nötig.",
+    "homeSession": "Zum Bestätigen einer Aktion ist eine angemeldete Browser-Sitzung nötig, keine Anmeldung aus dem Heimnetz.",
+    "failed": "Die Bestätigung ließ sich nicht abschließen. Versuche es noch einmal."
+  },
+  "actionJob": {
+    "state": {
+      "queued": "In Warteschlange",
+      "running": "Läuft",
+      "succeeded": "Erfolgreich",
+      "failed": "Fehlgeschlagen",
+      "interrupted": "Unterbrochen"
+    },
+    "actor": "Von {{actor}}",
+    "interrupted": "Niemand weiß, ob die Gegenseite diese Aktion abgeschlossen hat. Prüfe den Dienst, bevor du es erneut versuchst."
   }
 }

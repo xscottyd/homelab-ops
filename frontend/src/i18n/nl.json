@@ -1215,7 +1215,17 @@
       "step": "Gebruik stappen van {{step}}, geteld vanaf {{from}}."
     },
     "reallyTitle": "Zeker weten?",
-    "reallyBody": "Deze actie is als gevaarlijk gemarkeerd. Druk nog een keer op {{name}} om hem uit te voeren."
+    "reallyBody": "Deze actie is als gevaarlijk gemarkeerd. Druk nog een keer op {{name}} om hem uit te voeren.",
+    "openInService": "Openen in de dienst",
+    "actionError": {
+      "step_up_required": "Bevestig je wachtwoord voordat je deze besturingsactie uitvoert.",
+      "control_needs_session": "Besturingsacties vragen een ingelogde browsersessie, geen kiosk of gedeeld scherm.",
+      "forbidden": "Je mag dit bord bekijken, maar er niet op handelen.",
+      "target_not_bound": "Dat doel biedt deze kaart niet meer aan. Laad het bord opnieuw en probeer het nog eens.",
+      "no_such_action": "Deze kaart biedt die actie niet meer aan.",
+      "idempotency_key_required": "Het actieverzoek was onvolledig. Probeer het opnieuw.",
+      "generic": "De actie kon niet worden uitgevoerd."
+    }
   },
   "widget": {
     "remove": {
@@ -3302,5 +3312,32 @@
     "tick": "{{text}} afvinken",
     "untick": "{{text}} weer openen",
     "untitled": "Notitie zonder titel"
+  },
+  "stepUp": {
+    "title": "Bevestig je wachtwoord",
+    "body": "Besturingsacties vragen een nieuwe bevestiging. Voer je wachtwoord opnieuw in om verder te gaan.",
+    "password": "Wachtwoord",
+    "code": "Authenticatorcode (optioneel)",
+    "codePlaceholder": "123456",
+    "codeHelp": "Zes cijfers uit je authenticator-app. Laat leeg als tweefactorauthenticatie uit staat.",
+    "note": "Het wachtwoord wordt alleen hier gecontroleerd. Noch het wachtwoord noch de code wordt in de logs geschreven.",
+    "submit": "Bevestigen",
+    "confirmed": "Bevestigd. Geldig voor {{time}}.",
+    "expiresIn": "Verloopt over {{time}}",
+    "noPassword": "Dit account heeft geen wachtwoord om te bevestigen.",
+    "sessionRequired": "Een actie bevestigen vraagt een ingelogde browsersessie.",
+    "homeSession": "Een actie bevestigen vraagt een ingelogde browsersessie, geen aanmelding vanaf het thuisnetwerk.",
+    "failed": "De bevestiging kon niet worden afgerond. Probeer het opnieuw."
+  },
+  "actionJob": {
+    "state": {
+      "queued": "In wachtrij",
+      "running": "Bezig",
+      "succeeded": "Gelukt",
+      "failed": "Mislukt",
+      "interrupted": "Onderbroken"
+    },
+    "actor": "Door {{actor}}",
+    "interrupted": "Niemand weet of de andere kant deze actie heeft afgerond. Controleer de dienst voordat je het opnieuw probeert."
   }
 }

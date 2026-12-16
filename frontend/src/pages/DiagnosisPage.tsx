@@ -11,7 +11,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 
-import { ApiError, get, post, put } from '../api/client'
+import { ApiError, get, post, put, type ActionAnswer } from '../api/client'
 import { ActionSheet, type PendingAction } from '../components/ActionSheet'
 import { AppShell } from '../components/AppShell'
 import { ServiceIcon } from '../components/ServiceIcon'
@@ -431,7 +431,7 @@ function Buttons({ page, done }: { page: Diagnosis; done: () => Promise<void> })
   const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null)
   const run = async (widgetId: number, action: Action) => {
     try {
-      const result = await post<{ message: string }>(`/widgets/${widgetId}/actions/${action.id}`, { params: action.params ?? {} })
+      const result = await post<ActionAnswer>(`/widgets/${widgetId}/actions/${action.id}`, { params: action.params ?? {} })
       setSaid({ text: tLabel(result.message) || t('diagnosis.buttons.done', { label: tLabel(action.label) }), bad: false })
       void done()
     } catch (error) {

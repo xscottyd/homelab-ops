@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useParams } from 'react-router-dom'
 
-import { get, openKioskSession, post } from '../api/client'
+import { get, openKioskSession, post, type ActionAnswer } from '../api/client'
 import type { BoardWithLive } from '../api/types'
 import { BackgroundLayer } from '../components/BackgroundLayer'
 import { BoardGrid } from '../components/BoardGrid'
@@ -245,7 +245,7 @@ export function KioskPage() {
   const canAct = Boolean(data.kiosk?.allow_actions)
   // The wall display says what came of a press the way the board does: there is no other sign that it went out.
   const run = (widgetId: number, action: Action) =>
-    post<{ message: string }>(`/widgets/${widgetId}/actions/${action.id}`, { params: action.params ?? {} })
+    post<ActionAnswer>(`/widgets/${widgetId}/actions/${action.id}`, { params: action.params ?? {} })
       .then((result) => setToast({ text: actionDoneText(result.message), level: 'ok' }))
       .catch((failure) => setToast({ text: actionFailureText(t, i18n.language, failure), level: 'error' }))
   return (

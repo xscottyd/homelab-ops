@@ -1215,7 +1215,17 @@
       "step": "請以 {{step}} 為步長，從 {{from}} 開始計算。"
     },
     "reallyTitle": "確定嗎？",
-    "reallyBody": "此操作被標記為危險。再點選一次 {{name}} 才會執行。"
+    "reallyBody": "此操作被標記為危險。再點選一次 {{name}} 才會執行。",
+    "openInService": "在服務中開啟",
+    "actionError": {
+      "step_up_required": "在執行此控制操作前請確認密碼。",
+      "control_needs_session": "控制操作需要已登入的瀏覽器工作階段，而不是自助櫃檯或共用螢幕。",
+      "forbidden": "你可以檢視此面板，但不能在其上執行操作。",
+      "target_not_bound": "這張卡片已不再提供該目標。請重新整理面板後重試。",
+      "no_such_action": "這張卡片已不再提供該操作。",
+      "idempotency_key_required": "操作請求不完整。請重試。",
+      "generic": "無法執行該操作。"
+    }
   },
   "widget": {
     "remove": {
@@ -3302,5 +3312,32 @@
     "tick": "勾選 {{text}}",
     "untick": "重新開啟 {{text}}",
     "untitled": "無標題筆記"
+  },
+  "stepUp": {
+    "title": "確認密碼",
+    "body": "控制操作需要重新確認。請再次輸入密碼以繼續。",
+    "password": "密碼",
+    "code": "驗證器代碼（選填）",
+    "codePlaceholder": "123456",
+    "codeHelp": "來自驗證器應用程式的六位數字。未啟用雙重驗證時可留空。",
+    "note": "密碼僅在此處驗證，密碼和代碼都不會寫入日誌。",
+    "submit": "確認",
+    "confirmed": "已確認。有效期為 {{time}}。",
+    "expiresIn": "將在 {{time}} 後過期",
+    "noPassword": "此帳號沒有可確認的密碼。",
+    "sessionRequired": "確認操作需要已登入的瀏覽器工作階段。",
+    "homeSession": "確認操作需要已登入的瀏覽器工作階段，而不是家用網路登入。",
+    "failed": "無法完成確認。請重試。"
+  },
+  "actionJob": {
+    "state": {
+      "queued": "排隊中",
+      "running": "執行中",
+      "succeeded": "成功",
+      "failed": "失敗",
+      "interrupted": "已中斷"
+    },
+    "actor": "操作者 {{actor}}",
+    "interrupted": "沒有人知道遠端是否已完成此操作。重試前請檢查該服務。"
   }
 }

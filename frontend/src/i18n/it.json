@@ -1215,7 +1215,17 @@
       "step": "Usa passi di {{step}}, contati da {{from}}."
     },
     "reallyTitle": "Davvero?",
-    "reallyBody": "Questa azione è contrassegnata come pericolosa. Premi ancora «{{name}}» per eseguirla."
+    "reallyBody": "Questa azione è contrassegnata come pericolosa. Premi ancora «{{name}}» per eseguirla.",
+    "openInService": "Apri nel servizio",
+    "actionError": {
+      "step_up_required": "Conferma la password prima di eseguire questa azione di controllo.",
+      "control_needs_session": "Le azioni di controllo richiedono una sessione del browser aperta, non un chiosco o uno schermo condiviso.",
+      "forbidden": "Puoi vedere questa bacheca, ma non agire su di essa.",
+      "target_not_bound": "Questa scheda non offre più quel bersaglio. Ricarica la bacheca e riprova.",
+      "no_such_action": "Questa scheda non offre più quell’azione.",
+      "idempotency_key_required": "La richiesta dell’azione era incompleta. Riprova.",
+      "generic": "Non è stato possibile eseguire l’azione."
+    }
   },
   "widget": {
     "remove": {
@@ -3302,5 +3312,32 @@
     "tick": "Spunta {{text}}",
     "untick": "Riapri {{text}}",
     "untitled": "Nota senza titolo"
+  },
+  "stepUp": {
+    "title": "Conferma la password",
+    "body": "Le azioni di controllo richiedono una conferma recente. Inserisci di nuovo la password per continuare.",
+    "password": "Password",
+    "code": "Codice dell’app di autenticazione (facoltativo)",
+    "codePlaceholder": "123456",
+    "codeHelp": "Sei cifre dalla tua app di autenticazione. Lascia vuoto se l’autenticazione a due fattori è disattivata.",
+    "note": "La password viene verificata solo qui. Né lei né il codice vengono scritti nei log.",
+    "submit": "Conferma",
+    "confirmed": "Confermato. Valido per {{time}}.",
+    "expiresIn": "Scade tra {{time}}",
+    "noPassword": "Questo account non ha una password da confermare.",
+    "sessionRequired": "Per confermare un’azione serve una sessione del browser aperta.",
+    "homeSession": "Per confermare un’azione serve una sessione del browser aperta, non un accesso dalla rete di casa.",
+    "failed": "Non è stato possibile completare la conferma. Riprova."
+  },
+  "actionJob": {
+    "state": {
+      "queued": "In coda",
+      "running": "In esecuzione",
+      "succeeded": "Riuscito",
+      "failed": "Non riuscito",
+      "interrupted": "Interrotto"
+    },
+    "actor": "Da {{actor}}",
+    "interrupted": "Nessuno sa se il lato remoto ha concluso questa azione. Controlla il servizio prima di riprovare."
   }
 }

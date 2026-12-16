@@ -1215,7 +1215,17 @@
       "step": "Use steps of {{step}}, counted from {{from}}."
     },
     "reallyTitle": "Really?",
-    "reallyBody": "This action is marked as dangerous. Press {{name}} once more to run it."
+    "reallyBody": "This action is marked as dangerous. Press {{name}} once more to run it.",
+    "openInService": "Open in the service",
+    "actionError": {
+      "step_up_required": "Confirm your password before running this control action.",
+      "control_needs_session": "Control actions need a signed-in browser session, not a kiosk or shared display.",
+      "forbidden": "You may look at this board, but not act on it.",
+      "target_not_bound": "That target is no longer offered by this card. Refresh the board and try again.",
+      "no_such_action": "This card is no longer offering that action.",
+      "idempotency_key_required": "The action request was incomplete. Try again.",
+      "generic": "The action could not be run."
+    }
   },
   "widget": {
     "remove": {
@@ -3302,5 +3312,32 @@
     "tick": "Tick off {{text}}",
     "untick": "Open {{text}} again",
     "untitled": "Untitled note"
+  },
+  "stepUp": {
+    "title": "Confirm your password",
+    "body": "Control actions need a fresh confirmation. Enter your password again to continue.",
+    "password": "Password",
+    "code": "Authenticator code (optional)",
+    "codePlaceholder": "123456",
+    "codeHelp": "Six digits from your authenticator app. Leave empty when two-factor authentication is off.",
+    "note": "The password is only checked here. Neither it nor the code is written to the logs.",
+    "submit": "Confirm",
+    "confirmed": "Confirmed. Valid for {{time}}.",
+    "expiresIn": "Expires in {{time}}",
+    "noPassword": "This account has no password to confirm.",
+    "sessionRequired": "Confirming an action needs a signed-in browser session.",
+    "homeSession": "Confirming an action needs a signed-in browser session, not a home-network sign-in.",
+    "failed": "The confirmation could not be completed. Try again."
+  },
+  "actionJob": {
+    "state": {
+      "queued": "Queued",
+      "running": "Running",
+      "succeeded": "Succeeded",
+      "failed": "Failed",
+      "interrupted": "Interrupted"
+    },
+    "actor": "By {{actor}}",
+    "interrupted": "Nobody knows whether the remote side finished this action. Check the service before trying again."
   }
 }
