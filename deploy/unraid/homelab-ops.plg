@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "homelab-ops">
 <!ENTITY author "xscottyd">
-<!ENTITY version "2026.12.16.3">
+<!ENTITY version "2026.12.16.4">
 <!ENTITY launch "Settings/homelab-ops">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/xscottyd/homelab-ops/feat/homelab-ops/deploy/unraid/homelab-ops.plg">
 <!ENTITY project "https://github.com/xscottyd/homelab-ops">
@@ -10,6 +10,9 @@
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="tower" min="6.12.0" pluginURL="&pluginURL;" project="&project;" readme="&readme;">
 <CHANGES>
+### 2026.12.16.4
+- Unraid's `/etc/nginx/nginx.conf` includes only `conf.d/servers.conf`, not `conf.d/*.conf`. The plugin now inserts an `include /etc/nginx/conf.d/homelab-ops.conf;` line right after the `servers.conf` include (idempotent; removed on plugin uninstall).
+
 ### 2026.12.16.3
 - The listener runs `php -n` (no php.ini): Unraid's php.ini auto-prepends Dynamix's `local_prepend.php`, which redeclared its CSRF helper and made every request fail with HTTP 500.
 
@@ -532,6 +535,36 @@ collect_cert_paths() {
     return 0
 }
 
+ensure_nginx_include() {
+    NGINX_CONF="/etc/nginx/nginx.conf"
+    if [ ! -r "$NGINX_CONF" ]; then
+        log_message "homelab-ops: $NGINX_CONF not found; cannot include homelab-ops nginx block"
+        return 1
+    fi
+    if grep -q 'conf.d/\*\.conf' "$NGINX_CONF" 2>/dev/null || grep -q 'homelab-ops.conf' "$NGINX_CONF" 2>/dev/null; then
+        return 0
+    fi
+    INCLUDE_LINE="    include /etc/nginx/conf.d/homelab-ops.conf;"
+    TMP="${NGINX_CONF}.homelab-ops.tmp.$$"
+    awk -v inc="$INCLUDE_LINE" '
+        { print }
+        /include[ \t]+\/etc\/nginx\/conf\.d\/servers\.conf;/ && !done { print inc; done = 1 }
+    ' "$NGINX_CONF" > "$TMP" || { rm -f "$TMP"; return 1; }
+    if ! grep -q 'homelab-ops.conf' "$TMP" 2>/dev/null; then
+        rm -f "$TMP"
+        log_message "homelab-ops: could not find the servers.conf include in nginx.conf; nginx block not included"
+        return 1
+    fi
+    if ! cat "$TMP" > "$NGINX_CONF"; then
+        rm -f "$TMP"
+        log_message "homelab-ops: could not update $NGINX_CONF"
+        return 1
+    fi
+    rm -f "$TMP"
+    log_message "homelab-ops: added include of homelab-ops.conf to /etc/nginx/nginx.conf"
+    return 0
+}
+
 write_nginx_conf() {
     collect_cert_paths
     if [ -z "$CERT_PATH" ]; then
@@ -597,6 +630,10 @@ EOF
         return 1
     fi
     chmod 644 "$CONF_PATH" 2>/dev/null
+    if ! ensure_nginx_include; then
+        log_message "homelab-ops: nginx config written but not included by /etc/nginx/nginx.conf"
+        return 1
+    fi
     return 0
 }
 
@@ -715,7 +752,7 @@ case "${1:-}" in
         ;;
 esac
 ]]></INLINE>
-<SHA256>008aee699412bbe9770b7de913c9fa78cb929c74fd53119ee5f3facaa47adb07</SHA256>
+<SHA256>390a572601851791cc30398b2de70cc48f1bf9b8bf2ba58768aef8c3bc77cda2</SHA256>
 </FILE>
 <FILE Run="/bin/bash">
 <INLINE><![CDATA[#!/bin/bash
@@ -824,6 +861,36 @@ collect_cert_paths() {
     return 0
 }
 
+ensure_nginx_include() {
+    NGINX_CONF="/etc/nginx/nginx.conf"
+    if [ ! -r "$NGINX_CONF" ]; then
+        log_message "homelab-ops: $NGINX_CONF not found; cannot include homelab-ops nginx block"
+        return 1
+    fi
+    if grep -q 'conf.d/\*\.conf' "$NGINX_CONF" 2>/dev/null || grep -q 'homelab-ops.conf' "$NGINX_CONF" 2>/dev/null; then
+        return 0
+    fi
+    INCLUDE_LINE="    include /etc/nginx/conf.d/homelab-ops.conf;"
+    TMP="${NGINX_CONF}.homelab-ops.tmp.$$"
+    awk -v inc="$INCLUDE_LINE" '
+        { print }
+        /include[ \t]+\/etc\/nginx\/conf\.d\/servers\.conf;/ && !done { print inc; done = 1 }
+    ' "$NGINX_CONF" > "$TMP" || { rm -f "$TMP"; return 1; }
+    if ! grep -q 'homelab-ops.conf' "$TMP" 2>/dev/null; then
+        rm -f "$TMP"
+        log_message "homelab-ops: could not find the servers.conf include in nginx.conf; nginx block not included"
+        return 1
+    fi
+    if ! cat "$TMP" > "$NGINX_CONF"; then
+        rm -f "$TMP"
+        log_message "homelab-ops: could not update $NGINX_CONF"
+        return 1
+    fi
+    rm -f "$TMP"
+    log_message "homelab-ops: added include of homelab-ops.conf to /etc/nginx/nginx.conf"
+    return 0
+}
+
 write_nginx_conf() {
     collect_cert_paths
     if [ -z "$CERT_PATH" ]; then
@@ -889,6 +956,10 @@ EOF
         return 1
     fi
     chmod 644 "$CONF_PATH" 2>/dev/null
+    if ! ensure_nginx_include; then
+        log_message "homelab-ops: nginx config written but not included by /etc/nginx/nginx.conf"
+        return 1
+    fi
     return 0
 }
 
@@ -951,6 +1022,12 @@ if [ -x /etc/rc.d/rc.homelab-ops ]; then
     /etc/rc.d/rc.homelab-ops stop
 fi
 rm -f /etc/nginx/conf.d/homelab-ops.conf
+if [ -r /etc/nginx/nginx.conf ] && grep -q 'homelab-ops.conf' /etc/nginx/nginx.conf 2>/dev/null; then
+    if grep -v 'homelab-ops.conf' /etc/nginx/nginx.conf > /etc/nginx/nginx.conf.homelab-ops.tmp; then
+        cat /etc/nginx/nginx.conf.homelab-ops.tmp > /etc/nginx/nginx.conf
+    fi
+    rm -f /etc/nginx/nginx.conf.homelab-ops.tmp
+fi
 if [ -x /etc/rc.d/rc.nginx ]; then
     /etc/rc.d/rc.nginx reload >> /var/log/homelab-ops-open-files.log 2>&1 || true
 elif command -v nginx >/dev/null 2>&1; then

@@ -91,6 +91,10 @@ The public endpoint is nginx HTTPS on port `8443` (configurable through
 `/boot/config/plugins/homelab-ops/https_port`; restart
 `/etc/rc.d/rc.homelab-ops restart` after changing it). The generated
 `/etc/nginx/conf.d/homelab-ops.conf` listens on `8443 ssl` for IPv4 and IPv6,
+and the plugin adds `include /etc/nginx/conf.d/homelab-ops.conf;` to
+`/etc/nginx/nginx.conf` right after its existing `servers.conf` include (Unraid's
+nginx does not glob `conf.d/*.conf`; the line is added once and removed on
+plugin uninstall). It
 uses the certificate/key discovered from Unraid's live webGUI nginx config
 (`/etc/nginx/conf.d/*.conf`, such as `webgui.conf`, or `/etc/nginx/nginx.conf`;
 a bundled certificate with its private key uses the same path for both). When
