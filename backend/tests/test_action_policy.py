@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from app.adapters.base import AdapterError, WidgetData
 from app.adapters.docker import CONTAINER_ACTIONS, DockerAdapter
+from app.adapters.proxmox import PROXMOX_CONTROL_ACTIONS
 from app.db import db_session
 from app.models import ActionJob, ActionLog, Session, utcnow
 from app.services import action_security
@@ -122,8 +123,9 @@ def _session_rows_for(user_id: int) -> list[Session]:
 
 
 def test_registry_holds_only_confirmed_docker_lifecycle_actions() -> None:
-    assert set(action_security.REGISTRY) == {"docker", "unraid"}
+    assert set(action_security.REGISTRY) == {"docker", "unraid", "proxmox"}
     assert set(action_security.REGISTRY["docker"]) == set(CONTAINER_ACTIONS)
+    assert set(action_security.REGISTRY["proxmox"]) == set(PROXMOX_CONTROL_ACTIONS)
     for name in ("start", "pause", "unpause"):
         entry = action_security.policy_for("docker", name)
         assert entry is not None

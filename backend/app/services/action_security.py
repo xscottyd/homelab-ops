@@ -165,10 +165,22 @@ def _target_bound(
     offered: Sequence[tuple[str, dict[str, Any], list[Any]]],
 ) -> bool:
     """Whether the card last offered this action for this very target."""
-    for offered_id, offered_params, _asks in offered:
+    for offered_id, offered_params, asks in offered:
         if offered_id != action_id:
             continue
-        if not _same_target(params, offered_params):
+        # A blank the card declared (an Ask) is supplied by whoever presses the
+        # action, so it is not part of the fixed target that must match. Every
+        # other parameter still has to be exactly what was offered, and every
+        # declared blank has to be present before the adapter is reached.
+        ask_names = {
+            str(one.get("name") or "") if isinstance(one, Mapping) else str(getattr(one, "name", "") or "")
+            for one in (asks or ())
+        } - {""}
+        if ask_names - set(params):
+            continue
+        fixed_given = {key: value for key, value in params.items() if key not in ask_names}
+        fixed_offered = {key: value for key, value in offered_params.items() if key not in ask_names}
+        if not _same_target(fixed_given, fixed_offered):
             continue
         try:
             if entry.target_validator(params, offered_params):
@@ -301,5 +313,44 @@ def _unraid_control_actions() -> dict[str, ControlAction]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Proxmox guest snapshots
+# ---------------------------------------------------------------------------
+
+_PROXMOX_NODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_PROXMOX_TARGET_KEYS = frozenset({"node", "type", "vmid"})
+
+
+def _proxmox_target(params: Mapping[str, Any], offered_params: Mapping[str, Any]) -> bool:
+    """The guest the card last read, with a plain node name and a positive integer vmid."""
+    if set(offered_params) != _PROXMOX_TARGET_KEYS:
+        return False
+    node, kind, vmid = params.get("node"), params.get("type"), params.get("vmid")
+    if not isinstance(node, str) or ".." in node or not _PROXMOX_NODE.fullmatch(node):
+        return False
+    if kind not in ("qemu", "lxc"):
+        return False
+    if isinstance(vmid, bool) or not isinstance(vmid, int) or vmid <= 0:
+        return False
+    offered_vmid = offered_params.get("vmid")
+    if isinstance(offered_vmid, bool) or not isinstance(offered_vmid, int) or offered_vmid != vmid:
+        return False
+    return node == offered_params.get("node") and kind == offered_params.get("type")
+
+
+def _proxmox_control_actions() -> dict[str, ControlAction]:
+    # The same names as ``adapters.proxmox.PROXMOX_CONTROL_ACTIONS``; the
+    # Proxmox action tests keep the two lists in step. Creating a snapshot is
+    # additive, so it carries RISK_NORMAL.
+    return {
+        "snapshot": ControlAction(
+            action="snapshot",
+            risk=RISK_NORMAL,
+            target_validator=_proxmox_target,
+        ),
+    }
+
+
 register_control("docker", _docker_control_actions())
 register_control("unraid", _unraid_control_actions())
+register_control("proxmox", _proxmox_control_actions())

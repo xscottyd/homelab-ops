@@ -63,6 +63,7 @@ from ..services import (
     history,
     holders,
     impact,
+    proxmox_tasks,
 )
 from ..services import health as health_service
 from ..services.boards import (
@@ -665,6 +666,14 @@ def _failed_job(job: ActionJob) -> HTTPException:
     )
 
 
+def _store_remote_task_id(db: DbSession, job: ActionJob, widget: Widget) -> None:
+    """Copy a remote task id an adapter left on its Context cache onto the job."""
+    cache = collector._caches.get(widget.integration_id or 0) or {}
+    remote_id = cache.pop(proxmox_tasks.task_cache_key(widget.id), "")
+    if remote_id:
+        action_jobs.set_remote_task_id(db, job, str(remote_id))
+
+
 @router.post("/widgets/{widget_id}/actions/{action_id}/impact", summary="What a widget action would hit")
 async def action_impact(widget_id: int, action_id: str, body: ActionBody, request: Request, user: OptionalUser, db: DbSession) -> dict:
     """Streams that would end, downloads that would stop: shown before the press. Same right as pressing."""
@@ -741,11 +750,13 @@ async def run_action(widget_id: int, action_id: str, body: ActionBody, request: 
         try:
             message = await collector.run_action(widget_id, action_id, params, actor=actor, user_id=user.id)
         except AdapterError as failure:
+            _store_remote_task_id(db, job, widget)
             action_jobs.mark_failed(db, job, message=failure.message, error_code=failure.code or "action_failed")
             emit("action_failed", f"{action_id} on {widget.title} failed", failure.message, level="warn",
                  user_ids=[user.id], integration_id=widget.integration_id)
             logger.warning("Action %r on %r failed for %s: %s", action_id, widget.title, actor, failure.message)
             raise _failed_job(job) from failure
+        _store_remote_task_id(db, job, widget)
         action_jobs.mark_succeeded(db, job, message=message)
         logger.info("Action %r ran on %r by %s: %s", action_id, widget.title, actor, message)
         emit("action_done", f"{action_id} on {widget.title}", message,

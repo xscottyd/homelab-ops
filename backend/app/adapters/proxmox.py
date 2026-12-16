@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
+from ..services import proxmox_tasks
 from . import containers as containers_one
 from . import demo as fake
 from .base import (
     Action,
     Adapter,
     AdapterError,
+    Ask,
     Context,
     Field,
     WidgetData,
@@ -24,6 +27,19 @@ from .base import (
     status_from_percent,
     worst,
 )
+
+#: The exact control actions this adapter accepts. Only creating a snapshot on
+#: the single-guest card; rollback, deletion, stop, backup, migration and
+#: resizing are absent, not merely hidden. Kept equal to the central registry
+#: entry in ``services.action_security`` by the Proxmox action tests.
+PROXMOX_CONTROL_ACTIONS = frozenset({"snapshot"})
+
+#: A Proxmox snapshot name: a letter, then up to 39 letters, digits, _ or -.
+_SNAPSHOT_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,39}$")
+#: A node name safe as a path segment, and a Proxmox node name.
+_NODE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+_SNAPSHOT_FIELD_HELP = "A letter followed by up to 39 letters, digits, underscores or hyphens."
 
 
 class ProxmoxAdapter(Adapter):
@@ -177,9 +193,11 @@ class ProxmoxAdapter(Adapter):
             extra.append({"label": "Uptime", "value": duration_short(guest.get("uptime"))})
         if guest.get("node"):
             extra.append({"label": "Node", "value": str(guest["node"])})
+        actions = [offer for offer in (snapshot_offer(guest),) if offer is not None]
         return containers_one.card(
             title=wanted, state=state, ok_states=("running",),
             cpu=cpu, memory_used=used, memory_limit=total, extra=extra,
+            actions=actions,
             history=bool(options.get("history", True)),
         )
 
@@ -267,23 +285,12 @@ class ProxmoxAdapter(Adapter):
                 "subtitle": f"{'LXC' if guest.get('type') == 'lxc' else 'VM'} {guest.get('vmid')} · {guest.get('node')}" + (f" · {human_bytes(guest.get('mem'))}" if state == "running" else ""),
                 "status": "ok" if state == "running" else "bad",
                 "state": state,
-                "actions": self._actions(state, guest),
             }
             if state == "running":
                 item["cpu"] = round(float(guest.get("cpu") or 0) * 100, 1)
                 item["memory_percent"] = percent(guest.get("mem"), guest.get("maxmem"))
             items.append(item)
         return WidgetData(status="ok", items=items, secondary=[{"label": "Running", "value": len(running)}, {"label": "Total", "value": len(guests)}], metrics={"running": float(len(running))})
-
-    @staticmethod
-    def _actions(state: str, guest: dict[str, Any]) -> list[dict[str, Any]]:
-        params = {"node": guest.get("node"), "type": guest.get("type"), "vmid": guest.get("vmid")}
-        if state == "running":
-            return [
-                Action(id="reboot", label="Reboot", icon="rotate-cw", confirm=True, params=params).model_dump(),
-                Action(id="shutdown", label="Shut down", icon="square", confirm=True, danger=True, params=params).model_dump(),
-            ]
-        return [Action(id="start", label="Start", icon="play", params=params).model_dump()]
 
     async def things(self, config: dict[str, Any], ctx: Context) -> dict[str, Any] | None:
         """Every guest with its addresses where Proxmox knows them.
@@ -322,20 +329,85 @@ class ProxmoxAdapter(Adapter):
         return {"host": [host] if host else [], "things": found}
 
     async def action(self, widget_kind: str, action_id: str, params: dict[str, Any], config: dict[str, Any], options: dict[str, Any], ctx: Context) -> str:
-        if action_id not in ("start", "shutdown", "reboot"):
-            raise AdapterError("Unknown action.", code="no_such_action")
-        node, kind, vmid = params.get("node"), params.get("type"), params.get("vmid")
-        if not (node and kind and vmid):
-            raise AdapterError("The guest was not named completely.", code="missing_param")
-        node, kind, vmid = path_segment(node, "The node"), path_segment(kind, "The guest type"), path_segment(vmid, "The guest number")
-        response = await ctx.request("POST", f"{base_url(config)}/api2/json/nodes/{node}/{kind}/{vmid}/status/{action_id}", headers=self._headers(config), verify=not config.get("insecure", True))
+        """Create one guest snapshot; nothing else is reachable here.
+
+        The only accepted operation is ``snapshot`` on the single-guest
+        ``guest`` card. Rollback, delete, stop, backup, migrate and resize are
+        absent, not hidden. The node, guest type and vmid come from the card's
+        latest read and are validated again here before any HTTP call.
+        """
+        if widget_kind != "guest" or action_id not in PROXMOX_CONTROL_ACTIONS:
+            if action_id in ("start", "shutdown", "reboot"):
+                # Keep the old path-segment refusal for callers of the retired
+                # power actions (the path guard tests still exercise it).
+                _legacy_guest_parts(params)
+            raise AdapterError("Unknown Proxmox action.", code="no_such_action")
+        node, kind, vmid = _snapshot_target(params)
+        snapname = _snapshot_name(params.get("snapname"))
+        vmstate: bool | None = None
+        if params.get("vmstate") not in (None, ""):
+            vmstate = _bool_param(params.get("vmstate"), "vmstate")
+            if kind == "lxc" and vmstate:
+                raise AdapterError(
+                    "An LXC container cannot take a memory snapshot (vmstate).",
+                    code="bad_param",
+                    hint="Leave vmstate off for LXC guests.",
+                )
+        form: dict[str, Any] = {"snapname": snapname}
+        if kind == "qemu" and vmstate is not None:
+            form["vmstate"] = 1 if vmstate else 0
+        response = await ctx.request(
+            "POST",
+            f"{base_url(config)}/api2/json/nodes/{node}/{kind}/{vmid}/snapshot",
+            headers=self._headers(config),
+            data=form,
+            verify=not config.get("insecure", True),
+            auth_errors=False,
+        )
+        if response.status_code in (401, 403):
+            raise AdapterError(
+                f"Proxmox refused the snapshot action with HTTP {response.status_code}. "
+                "The API token may lack VM.Snapshot on this guest.",
+                code="auth_failed",
+                hint="With Privilege Separation on, grant VM.Snapshot on /vms/<vmid> to the token itself; see docs/setup/proxmox.md.",
+            )
         if response.status_code >= 400:
-            raise AdapterError(f"Proxmox answered with HTTP {response.status_code}.", code="http_error", hint="The token may lack the VM.PowerMgmt privilege.")
-        return f"{action_id.capitalize()} sent to {vmid}."
+            said = _refusal_text(response)
+            raise AdapterError(
+                f"Proxmox refused the snapshot of guest {vmid}: {said or f'HTTP {response.status_code}'}.",
+                code="action_failed",
+                hint="Check the guest and snapshot name; a task error has its own log in Proxmox.",
+            )
+        try:
+            answer = response.json()
+        except ValueError as failure:
+            raise AdapterError(
+                "Proxmox did not answer the snapshot request with JSON.",
+                code="bad_response",
+            ) from failure
+        raw = answer.get("data") if isinstance(answer, dict) else None
+        upid = raw.strip() if isinstance(raw, str) else ""
+        if not upid:
+            raise AdapterError(
+                "Proxmox accepted the snapshot request but returned no task id; no snapshot is confirmed.",
+                code="action_failed",
+                hint="Read the guest in Proxmox before trying again.",
+            )
+        proxmox_tasks.remember_remote_task(ctx, upid)
+        outcome = await proxmox_tasks.wait_for_task(ctx, config, node, upid)
+        if outcome.ok:
+            return f"Snapshot {snapname} taken on guest {vmid} ({node}) (UPID {upid})."
+        if outcome.warnings:
+            return f"Snapshot {snapname} finished with warnings on guest {vmid} ({node}): {outcome.exitstatus} (UPID {upid})."
+        return f"Snapshot task is still running on {node} (UPID {upid}); check Proxmox for the result."
 
     def demo(self, widget_kind: str, options: dict[str, Any], tick: int) -> WidgetData:
         if widget_kind == "guest":
-            return containers_one.demo_card(str(options.get("which") or "pve-101"), tick, disk=False)
+            data = containers_one.demo_card(str(options.get("which") or "pve-101"), tick, disk=False)
+            offer = snapshot_offer({"node": "pve", "type": "qemu", "vmid": 101})
+            if offer is not None:
+                data.actions = [Action.model_validate(offer)]
+            return data
         if widget_kind == "storage":
             gib = 1024 ** 3
             local_total, local_pct = 100 * gib, fake.walk("pve-local-pct", tick, 20, 30, period=900)
@@ -380,8 +452,7 @@ class ProxmoxAdapter(Adapter):
         for _index, (name, kind, vmid) in enumerate(guests):
             state = "stopped" if name == "windows-test" else "running"
             running += state == "running"
-            guest = {"node": "pve", "type": kind, "vmid": vmid}
-            item = {"id": f"pve/{kind}/{vmid}", "title": name, "subtitle": f"{'LXC' if kind == 'lxc' else 'VM'} {vmid} · pve", "status": "ok" if state == "running" else "bad", "state": state, "actions": self._actions(state, guest)}
+            item = {"id": f"pve/{kind}/{vmid}", "title": name, "subtitle": f"{'LXC' if kind == 'lxc' else 'VM'} {vmid} · pve", "status": "ok" if state == "running" else "bad", "state": state}
             if state == "running":
                 item["cpu"] = fake.walk(f"pve-{name}", tick, 0.3, 25 if kind == "lxc" else 60)
                 item["memory_percent"] = fake.walk(f"pve-{name}-m", tick, 20, 80, period=500)
@@ -389,6 +460,106 @@ class ProxmoxAdapter(Adapter):
         if widget_kind == "summary":
             return WidgetData(primary={"label": "Running guests", "value": running, "unit": f"/ {len(guests)}"}, secondary=[{"label": "Nodes", "value": 1}, {"label": "Online", "value": 1}], metrics={"running": float(running)})
         return WidgetData(items=items, secondary=[{"label": "Running", "value": running}, {"label": "Total", "value": len(guests)}], metrics={"running": float(running)})
+
+
+def _plain_node(value: Any) -> str | None:
+    if not isinstance(value, str) or not value or ".." in value or not _NODE_NAME.fullmatch(value):
+        return None
+    return value
+
+
+def _plain_vmid(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.isdigit():
+        number = int(value)
+        return number if number > 0 else None
+    return None
+
+
+def snapshot_offer(guest: dict[str, Any]) -> dict[str, Any] | None:
+    """The snapshot button for one guest, or None when the guest is not usable.
+
+    The node, type and vmid are the ones the card just read from Proxmox, so
+    the button can only act on that guest. An unknown guest type offers no
+    action rather than guessing qemu or lxc.
+    """
+    node = _plain_node(guest.get("node"))
+    kind = guest.get("type")
+    vmid = _plain_vmid(guest.get("vmid"))
+    if node is None or kind not in ("qemu", "lxc") or vmid is None:
+        return None
+    return Action(
+        id="snapshot",
+        label="Take snapshot",
+        icon="camera",
+        confirm=True,
+        params={"node": node, "type": kind, "vmid": vmid},
+        asks=[Ask(name="snapname", label="Snapshot name", kind="text", placeholder="before-upgrade", max_length=40)],
+    ).model_dump()
+
+
+def _legacy_guest_parts(params: dict[str, Any]) -> tuple[str, str, str]:
+    node, kind, vmid = params.get("node"), params.get("type"), params.get("vmid")
+    if not (node and kind and vmid):
+        raise AdapterError("The guest was not named completely.", code="missing_param")
+    return path_segment(node, "The node"), path_segment(kind, "The guest type"), path_segment(vmid, "The guest number")
+
+
+def _snapshot_target(params: dict[str, Any]) -> tuple[str, str, int]:
+    node_raw, kind_raw, vmid_raw = params.get("node"), params.get("type"), params.get("vmid")
+    if node_raw in (None, "") or kind_raw in (None, "") or vmid_raw in (None, ""):
+        raise AdapterError("The guest was not named completely.", code="missing_param")
+    node = _plain_node(node_raw)
+    if node is None:
+        raise AdapterError("The node name is not a plain node name.", code="bad_param")
+    if not isinstance(kind_raw, str) or kind_raw not in ("qemu", "lxc"):
+        raise AdapterError("The guest type is neither qemu nor lxc.", code="bad_param")
+    if isinstance(vmid_raw, bool) or not isinstance(vmid_raw, int) or vmid_raw <= 0:
+        raise AdapterError("The guest number is not a positive whole number.", code="bad_param")
+    return node, kind_raw, vmid_raw
+
+
+def _snapshot_name(value: Any) -> str:
+    if not isinstance(value, str) or not _SNAPSHOT_NAME.fullmatch(value):
+        raise AdapterError(
+            "The snapshot name is not valid.",
+            code="bad_param",
+            hint=_SNAPSHOT_FIELD_HELP,
+        )
+    return value
+
+
+def _bool_param(value: Any, what: str) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in ("1", "true", "yes", "on"):
+            return True
+        if lowered in ("0", "false", "no", "off"):
+            return False
+    raise AdapterError(f"The {what} value is not a yes or no.", code="bad_param")
+
+
+def _refusal_text(response: Any) -> str:
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    message = body.get("message")
+    if isinstance(message, str) and message.strip():
+        return message.strip()[:200]
+    errors = body.get("errors")
+    if isinstance(errors, dict) and errors:
+        return str(next(iter(errors.values())))[:200]
+    return ""
 
 
 #: How many datastores the storage card lists at once, and how many content
