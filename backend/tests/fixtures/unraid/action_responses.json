@@ -1,0 +1,50 @@
+{
+  "docker_start": {
+    "data": {"docker": {"start": true}}
+  },
+  "docker_stop": {
+    "data": {"docker": {"stop": true}}
+  },
+  "docker_restart": {
+    "data": {"docker": {"restart": true}}
+  },
+  "docker_update": {
+    "data": {"docker": {"updateContainer": true}}
+  },
+  "vm_start": {
+    "data": {"vm": {"start": true}}
+  },
+  "vm_stop": {
+    "data": {"vm": {"stop": true}}
+  },
+  "vm_reboot": {
+    "data": {"vm": {"reboot": true}}
+  },
+  "graphql_forbidden": {
+    "data": null,
+    "errors": [
+      {"message": "Forbidden resource", "path": ["docker", "start"]}
+    ]
+  },
+  "graphql_invalid_key": {
+    "data": null,
+    "errors": [
+      {"message": "Invalid API key", "path": ["docker", "start"]}
+    ]
+  },
+  "graphql_not_found": {
+    "data": null,
+    "errors": [
+      {"message": "Container not found: example-missing", "path": ["docker", "start"]}
+    ]
+  },
+  "graphql_failed": {
+    "data": null,
+    "errors": [
+      {"message": "Unable to start the container", "path": ["docker", "start"]}
+    ]
+  },
+  "docker_rejected": {
+    "data": {"docker": {"start": false}}
+  }
+}

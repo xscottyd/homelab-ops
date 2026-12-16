@@ -420,3 +420,80 @@ def test_open_files_demo_uses_only_synthetic_mnt_user_paths() -> None:
     assert all(str(item["title"]).startswith("/mnt/user/") for item in data.items)
     assert all(item["status"] in ("ok", "warn") for item in data.items)
     assert all(" · " in item["subtitle"] for item in data.items)
+
+
+def test_docker_and_vm_widgets_are_control_lists() -> None:
+    unraid = get_adapter("unraid")
+    docker = unraid.widget("docker")
+    vms = unraid.widget("vms")
+    assert docker.renderer == "list" and docker.metrics == ("running",)
+    assert vms.renderer == "list" and vms.metrics == ("running",)
+    assert docker.refresh_seconds == 30 and vms.refresh_seconds == 30
+
+
+@respx.mock
+async def test_docker_widget_offers_state_bound_actions_with_the_read_target(ctx: Context) -> None:
+    responses = load_fixture("v73_responses.json")
+    serve_responses(responses)
+    data = await get_adapter("unraid").fetch("docker", CONFIG, {}, ctx)
+
+    rows = {item["title"]: item for item in data.items}
+    assert set(rows) == {"example-running", "example-stopped"}
+    running = rows["example-running"]
+    assert running["id"] == "example-running"
+    actions = {action["id"]: action for action in running["actions"]}
+    assert set(actions) == {"restart", "stop", "update"}
+    assert all(action["params"] == {"id": "example-running"} for action in actions.values())
+    assert actions["stop"]["confirm"] is True and actions["stop"]["danger"] is True
+    assert actions["restart"]["confirm"] is True and actions["restart"]["danger"] is False
+    assert actions["update"]["confirm"] is True
+    assert actions["update"]["label"] == "Update"
+
+    stopped = rows["example-stopped"]
+    stopped_actions = {action["id"]: action for action in stopped["actions"]}
+    assert set(stopped_actions) == {"start", "update"}
+    assert stopped_actions["start"]["confirm"] is False and stopped_actions["start"]["danger"] is False
+    assert all(action["params"] == {"id": "example-stopped"} for action in stopped_actions.values())
+
+
+@respx.mock
+async def test_vm_widget_binds_actions_to_the_latest_domain_id_or_legacy_name(ctx: Context) -> None:
+    responses = load_fixture("v73_responses.json")
+    serve_responses(responses)
+    data = await get_adapter("unraid").fetch("vms", CONFIG, {}, ctx)
+    rows = {item["title"]: item for item in data.items}
+    assert rows["Hermes"]["id"] == "9f1c2a10-0000-4000-8000-000000000001"
+    hermes_actions = {action["id"]: action for action in rows["Hermes"]["actions"]}
+    assert set(hermes_actions) == {"stop", "reboot"}
+    assert hermes_actions["stop"]["params"] == {"id": "9f1c2a10-0000-4000-8000-000000000001"}
+    assert hermes_actions["stop"]["confirm"] is True and hermes_actions["stop"]["danger"] is True
+    assert hermes_actions["reboot"]["confirm"] is True and hermes_actions["reboot"]["label"] == "Reboot"
+
+    legacy = load_fixture("v72_responses.json")
+    legacy_ctx = Context(httpx.AsyncClient(), integration_id=2, widget_id=2, cache={})
+    serve_responses(legacy, legacy_vms=True)
+    data = await get_adapter("unraid").fetch("vms", CONFIG, {}, legacy_ctx)
+    legacy_rows = {item["title"]: item for item in data.items}
+    assert legacy_rows["Hermes"]["id"] == "Hermes"
+    assert [action["id"] for action in legacy_rows["Hermes"]["actions"]] == ["stop", "reboot"]
+    assert legacy_rows["Cosmos"]["id"] == "Cosmos"
+    assert [action["id"] for action in legacy_rows["Cosmos"]["actions"]] == ["start"]
+    assert legacy_rows["Cosmos"]["actions"][0]["params"] == {"id": "Cosmos"}
+
+
+@respx.mock
+async def test_rows_with_unsafe_read_targets_offer_no_actions(ctx: Context) -> None:
+    responses = load_fixture("unsafe_targets.json")
+    serve_responses(responses)
+    unraid = get_adapter("unraid")
+    docker = await unraid.fetch("docker", CONFIG, {}, ctx)
+    by_title = {item["title"]: item for item in docker.items}
+    assert by_title["bad name"]["actions"] == []
+    assert by_title["../escape"]["actions"] == []
+    assert {action["id"] for action in by_title["safe-container"]["actions"]} == {"restart", "stop", "update"}
+
+    vms = await unraid.fetch("vms", CONFIG, {}, Context(httpx.AsyncClient(), integration_id=3, widget_id=3, cache={}))
+    vm_rows = {item["title"]: item for item in vms.items}
+    assert vm_rows["Bad VM"]["actions"] == []
+    assert vm_rows["Escape VM"]["actions"] == []
+    assert {action["id"] for action in vm_rows["Safe VM"]["actions"]} == {"stop", "reboot"}

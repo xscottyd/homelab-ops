@@ -253,6 +253,23 @@ def _container_target(params: Mapping[str, Any], offered_params: Mapping[str, An
     return isinstance(offered, str) and value == offered
 
 
+_UNRAID_TARGET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+_UNRAID_BAD_CHARS = frozenset('/\\?:{}"\'')
+
+
+def _unraid_target(params: Mapping[str, Any], offered_params: Mapping[str, Any]) -> bool:
+    """A container name or VM id the card offered, safe as a GraphQL variable."""
+    value = params.get("id")
+    if not isinstance(value, str) or not value or len(value) > 128:
+        return False
+    if ".." in value or any(char.isspace() or char in _UNRAID_BAD_CHARS for char in value):
+        return False
+    if not _UNRAID_TARGET.fullmatch(value):
+        return False
+    offered = offered_params.get("id")
+    return isinstance(offered, str) and value == offered
+
+
 def _docker_control_actions() -> dict[str, ControlAction]:
     # The same names as ``adapters.docker.CONTAINER_ACTIONS``; the adapter
     # test keeps the two lists in step.
@@ -266,4 +283,23 @@ def _docker_control_actions() -> dict[str, ControlAction]:
     }
 
 
+# ---------------------------------------------------------------------------
+# Unraid container and VM controls
+# ---------------------------------------------------------------------------
+
+
+def _unraid_control_actions() -> dict[str, ControlAction]:
+    # The same names as ``adapters.unraid.UNRAID_CONTROL_ACTIONS``; the
+    # Unraid action tests keep the two lists in step.
+    return {
+        name: ControlAction(
+            action=name,
+            risk=RISK_NORMAL if name == "start" else RISK_DESTRUCTIVE,
+            target_validator=_unraid_target,
+        )
+        for name in ("start", "stop", "restart", "update", "reboot")
+    }
+
+
 register_control("docker", _docker_control_actions())
+register_control("unraid", _unraid_control_actions())

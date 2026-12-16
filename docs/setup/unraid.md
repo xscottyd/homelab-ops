@@ -1,8 +1,11 @@
-# Unraid (read-only telemetry and open files)
+# Unraid (telemetry, open files and allowlisted controls)
 
-The Unraid integration reads telemetry through Unraid's GraphQL API and,
-optionally, lists open array files through a restricted SSH forced command.
-It never sends mutations to Unraid and the app never gets a shell on the host.
+The Unraid integration reads telemetry through Unraid's GraphQL API,
+optionally lists open array files through a restricted SSH forced command, and
+can run a small, fixed allowlist of container and VM controls when the
+connection has a write-enabled API key and the dashboard's control policy
+allows the action. The app never gets a shell on the host and never accepts a
+GraphQL document, arbitrary action name or target from the browser.
 
 ## 1. Read-only GraphQL API key
 
@@ -131,7 +134,91 @@ The server-side `command=` is the enforcement point: even a direct SSH attempt
 with this key cannot run `id`, `reboot` or a shell, and a PTY request is
 refused. The app never gets an interactive session.
 
-## 5. Revoke and rotate
+## 5. Allowlisted container and VM controls
+
+Controls are off the read path and reach Unraid only through fixed mutations
+defined in the adapter. The target is passed as the GraphQL variable `$id`,
+never interpolated into the query text, and the adapter validates it as a
+plain name/id (no whitespace, `/ \ ? : { } " '`, no `..`, at most 128
+characters) before sending. Each action is bound to the id/name returned by
+the card's latest read; a browser-supplied target that the card did not
+offer is refused.
+
+### What is allowed
+
+| Widget | Action id | Unraid mutation | Risk |
+|---|---|---|---|
+| `unraid.docker` | `start` | `docker.start(id: $id)` | normal |
+| `unraid.docker` | `stop` | `docker.stop(id: $id)` | destructive |
+| `unraid.docker` | `restart` | `docker.restart(id: $id)` | destructive |
+| `unraid.docker` | `update` | `docker.updateContainer(id: $id)` | destructive |
+| `unraid.vms` | `start` | `vm.start(id: $id)` | normal |
+| `unraid.vms` | `stop` | `vm.stop(id: $id)` | destructive |
+| `unraid.vms` | `reboot` | `vm.reboot(id: $id)` | destructive |
+
+Each widget row offers only the actions that fit its latest state (for
+example a running container offers restart, stop and update; a stopped one
+offers start and update).
+
+### Deliberately absent
+
+These are not registered and cannot be sent through this adapter:
+`removeContainer`, `forceStop`, `reset`, `updateAllContainers`, any
+array/parity mutation (start/stop/parity check/format), and any arbitrary
+GraphQL text or target. Unknown action names raise `no_such_action` before
+any HTTP request is made. There is no retry or alternate endpoint on failure.
+
+### API key permissions: read and write keys
+
+Use separate Unraid API keys for reading and writing:
+
+- Keep the telemetry/open-files setup on a **read-only** key (`nexdeck-read-only`,
+  as in section 1) for monitoring-only connections.
+- For a connection that should offer controls, create a **separate
+  write-enabled key** in **Settings → Management Access → API Keys**
+  (for example `nexdeck-control`) with the Docker and VM control permissions
+  it needs, in addition to read access for the cards that connection shows.
+  Do not reuse the read-only key for writes, and do not give the read key
+  write permission.
+- The integration has one API key field per connection. Enter the write key
+  only on the connection that needs controls, and keep the separate read key
+  for any read-only connection. Revoke or rotate the two keys independently.
+
+If the key is read-only or missing a permission, Unraid returns a GraphQL
+error such as `Forbidden resource` or HTTP 403; the action fails with an
+actionable `permission`/`auth_failed` message that includes the upstream
+text and never reports success. A missing container/VM surfaces as
+`not_found`; other failures surface as `action_failed`.
+
+### Dashboard gate and job record
+
+Every control action goes through the central control policy and is refused
+unless all of these hold:
+
+- a signed-in **browser session** (kiosk, API-token and home-network
+  passwordless sessions are read-only and refused);
+- the board grants **act** or owner permission (a view-only share is
+  refused);
+- a fresh **step-up** confirmation (password, plus TOTP when enabled; valid
+  for five minutes);
+- an **`Idempotency-Key`** header (a replay of the same key returns the
+  recorded job instead of running the mutation twice);
+- the action is registered for `unraid` and its target exactly matches the
+  id/name the card last offered.
+
+Each attempt is recorded as an `ActionLog` row and, through the action route,
+as a durable `ActionJob` with the actor, target, action, risk and result.
+The UI asks for extra confirmation on the destructive/update actions.
+
+### Live mutation testing warning
+
+Do not test these mutations against production containers, VMs, the array or
+`updateAllContainers` (which is not exposed at all). Live mutation testing
+waits for **Scott's named disposable container or VM and an approved time
+window**; then read the resulting state back from Unraid and verify the
+audit/job record. Until then, tests use mocked GraphQL fixtures only.
+
+## 6. Revoke and rotate
 
 1. Remove the restricted line from `/home/<ACCOUNT>/.ssh/authorized_keys` (or
    lock/delete the dedicated account). Direct SSH access with the old key is

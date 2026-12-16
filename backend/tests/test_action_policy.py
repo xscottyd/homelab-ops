@@ -122,7 +122,7 @@ def _session_rows_for(user_id: int) -> list[Session]:
 
 
 def test_registry_holds_only_confirmed_docker_lifecycle_actions() -> None:
-    assert set(action_security.REGISTRY) == {"docker"}
+    assert set(action_security.REGISTRY) == {"docker", "unraid"}
     assert set(action_security.REGISTRY["docker"]) == set(CONTAINER_ACTIONS)
     for name in ("start", "pause", "unpause"):
         entry = action_security.policy_for("docker", name)

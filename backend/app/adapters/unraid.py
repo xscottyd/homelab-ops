@@ -25,6 +25,7 @@ than as an empty VM list.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from datetime import UTC, datetime
 from typing import Any
@@ -32,8 +33,10 @@ from typing import Any
 from ..services import unraid_open_files
 from . import demo as fake
 from .base import (
+    Action,
     Adapter,
     AdapterError,
+    AuthFailed,
     Context,
     Field,
     WidgetData,
@@ -102,10 +105,110 @@ def is_unknown_domains_field(errors: Any) -> bool:
     return False
 
 
+#: A container name or VM id: one plain segment, no traversal, braces, quotes,
+#: whitespace or GraphQL document punctuation. The mutation passes it as a
+#: variable, and this keeps the target honest before anything is sent.
+_TARGET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+#: The exact controls Unraid offers, per widget kind, and the fixed mutation
+#: each one sends. The target travels only in the GraphQL variable ``$id``,
+#: never in the query text. Write-side mutations are deliberately limited to
+#: these; removal, force-stop, reset, array/parity mutations and update-all
+#: are absent, not merely hidden.
+CONTROL_MUTATIONS: dict[str, dict[str, tuple[str, str]]] = {
+    "docker": {
+        "start": ("start", "mutation ($id: String!) { docker { start(id: $id) } }"),
+        "stop": ("stop", "mutation ($id: String!) { docker { stop(id: $id) } }"),
+        "restart": ("restart", "mutation ($id: String!) { docker { restart(id: $id) } }"),
+        "update": ("updateContainer", "mutation ($id: String!) { docker { updateContainer(id: $id) } }"),
+    },
+    "vms": {
+        "start": ("start", "mutation ($id: String!) { vm { start(id: $id) } }"),
+        "stop": ("stop", "mutation ($id: String!) { vm { stop(id: $id) } }"),
+        "reboot": ("reboot", "mutation ($id: String!) { vm { reboot(id: $id) } }"),
+    },
+}
+
+#: Every control action id the adapter accepts, across its two row widgets.
+UNRAID_CONTROL_ACTIONS = frozenset(CONTROL_MUTATIONS["docker"]) | frozenset(CONTROL_MUTATIONS["vms"])
+
+#: The row actions offered on the Docker and VM widgets, with the confirmation
+#: and danger marks the dashboard already uses for container and VM controls.
+DOCKER_ACTIONS = {
+    "start": Action(id="start", label="Start", icon="play"),
+    "stop": Action(id="stop", label="Stop", icon="square", confirm=True, danger=True),
+    "restart": Action(id="restart", label="Restart", icon="rotate-cw", confirm=True),
+    "update": Action(id="update", label="Update", icon="download", confirm=True),
+}
+VM_ACTIONS = {
+    "start": Action(id="start", label="Start", icon="play"),
+    "stop": Action(id="stop", label="Stop", icon="square", confirm=True, danger=True),
+    "reboot": Action(id="reboot", label="Reboot", icon="rotate-cw", confirm=True),
+}
+
+
+def plain_target(value: Any) -> str:
+    """A target the mutation may carry, or an empty string."""
+    if not isinstance(value, str) or not value:
+        return ""
+    if ".." in value or not _TARGET.fullmatch(value):
+        return ""
+    return value
+
+
+def container_name(entry: dict[str, Any]) -> str:
+    """The container's name from Unraid, without Docker's leading slash."""
+    names = entry.get("names")
+    if isinstance(names, list) and names:
+        return str(names[0]).strip().lstrip("/")
+    return str(entry.get("name") or "").strip().lstrip("/")
+
+
+def container_actions(state: Any, target: str) -> list[dict[str, Any]]:
+    if not plain_target(target):
+        return []
+    names = ("restart", "stop", "update") if str(state or "").upper() == "RUNNING" else ("start", "update")
+    return [_with_target(DOCKER_ACTIONS[name], target) for name in names]
+
+
+def vm_actions(state: Any, target: str) -> list[dict[str, Any]]:
+    if not plain_target(target):
+        return []
+    names = ("stop", "reboot") if str(state or "").upper() == "RUNNING" else ("start",)
+    return [_with_target(VM_ACTIONS[name], target) for name in names]
+
+
+def _with_target(action: Action, target: str) -> dict[str, Any]:
+    copy = action.model_copy()
+    copy.params = {"id": target}
+    return copy.model_dump()
+
+
+def _mutation_refusal(widget_kind: str, action_id: str, errors: Any) -> AdapterError:
+    first = errors[0] if isinstance(errors, list) and errors else {}
+    message = str(first.get("message") if isinstance(first, dict) else first or "no message")
+    lowered = message.lower()
+    if any(word in lowered for word in ("api key", "invalid api", "unauthenticated", "unauthorized")):
+        code = "auth_failed"
+        hint = "The Unraid API key was rejected. A control action needs a write-enabled key for Docker and VMs."
+    elif any(word in lowered for word in ("forbidden", "permission", "access denied", "not authorized", "not allowed", "denied")):
+        code = "permission"
+        hint = "The API key may be read-only. Controls need a separate write-enabled Unraid API key with Docker and VM permissions."
+    elif any(word in lowered for word in ("not found", "no such", "does not exist", "unknown container", "unknown vm", "no container", "no vm", "missing")):
+        code = "not_found"
+        hint = "The container or VM may have been removed or renamed. Refresh the card to read the current list."
+    else:
+        code = "action_failed"
+        hint = "Unraid did not complete the action. Check the Unraid system log; the card shows the state from its next read."
+    return AdapterError(f"Unraid refused the {widget_kind} {action_id} action: {message}", code=code, hint=hint)
+
+
 #: What each card reads; the first part is the one it cannot do without.
 NEEDS = {
     "system": ("metrics", "array", "info"),
     "array": ("array",),
+    "docker": ("docker",),
+    "vms": ("vms",),
     "guests": ("docker", "vms"),
 }
 
@@ -130,13 +233,20 @@ class UnraidAdapter(Adapter):
     widgets = (
         WidgetType(kind="system", label="System", description="CPU, memory, array usage and uptime.", renderer="stats", default_size=(4, 2), refresh_seconds=20, metrics=("cpu", "memory")),
         WidgetType(kind="array", label="Array disks", description="Every array disk with usage, temperature and status.", renderer="list", default_size=(3, 3), refresh_seconds=120),
+        WidgetType(kind="docker", label="Containers", description="Running and stopped containers of the environment.", renderer="list", default_size=(3, 3), min_size=(2, 2), refresh_seconds=30, metrics=("running",)),
+        WidgetType(kind="vms", label="Virtual machines", description="Running and stopped containers and VMs.", renderer="list", default_size=(3, 2), min_size=(2, 2), refresh_seconds=30, metrics=("running",)),
         WidgetType(kind="guests", label="Containers and VMs", description="Running and stopped containers and VMs.", renderer="value", default_size=(2, 2), min_size=(1, 1), refresh_seconds=30, metrics=("running",)),
         WidgetType(kind="open_files", label="Open files", description="Open files under /mnt/user on the Unraid host; owner/admin only, never on a shared or kiosk board.", renderer="list", default_size=(4, 3), min_size=(2, 2), refresh_seconds=60),
     )
 
-    async def _graphql(self, config: dict[str, Any], ctx: Context, query: str) -> dict[str, Any]:
+    async def _graphql(
+        self, config: dict[str, Any], ctx: Context, query: str, variables: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {"query": query}
+        if variables is not None:
+            body["variables"] = variables
         response = await ctx.request(
-            "POST", f"{base_url(config)}/graphql", json_body={"query": query},
+            "POST", f"{base_url(config)}/graphql", json_body=body,
             headers={"x-api-key": str(config.get("api_key") or ""), "Content-Type": "application/json"},
             verify=not config.get("insecure", True),
         )
@@ -278,6 +388,60 @@ class UnraidAdapter(Adapter):
                     item["progress"] = used
                 items.append(item)
             return WidgetData(items=items)
+        if widget_kind == "docker":
+            containers = (part("docker") or {}).get("containers") or []
+            items = []
+            running = 0
+            for entry in sorted(containers, key=container_name):
+                name = container_name(entry)
+                state = str(entry.get("state") or "unknown")
+                is_running = state.upper() == "RUNNING"
+                if is_running:
+                    running += 1
+                items.append({
+                    "id": name or "?",
+                    "title": name or "?",
+                    "subtitle": state.title(),
+                    "status": "ok" if is_running else ("warn" if state.upper() == "RESTARTING" else "bad"),
+                    "state": state,
+                    "actions": container_actions(state, name),
+                })
+            return WidgetData(
+                status="warn" if running < len(items) else "ok",
+                items=items,
+                secondary=[{"label": "Running", "value": running}, {"label": "Stopped", "value": len(items) - running}],
+                metrics={"running": float(running)},
+            )
+        if widget_kind == "vms":
+            vms = part("vms") or {}
+            domains = vms.get("domains")
+            if domains is None:
+                domains = vms.get("domain")
+            domains = domains if isinstance(domains, list) else []
+            items = []
+            running = 0
+            for domain in sorted(domains, key=lambda one: str(one.get("name") or "").lower()):
+                name = str(domain.get("name") or "").strip()
+                domain_id = str(domain.get("id") or "").strip()
+                target = plain_target(domain_id) if domain_id else plain_target(name)
+                state = str(domain.get("state") or "unknown")
+                is_running = state.upper() == "RUNNING"
+                if is_running:
+                    running += 1
+                items.append({
+                    "id": target or domain_id or name or "?",
+                    "title": name or target or "?",
+                    "subtitle": state.title(),
+                    "status": "ok" if is_running else ("warn" if state.upper() in ("PAUSED", "IDLE") else "bad"),
+                    "state": state,
+                    "actions": vm_actions(state, target),
+                })
+            return WidgetData(
+                status="warn" if running < len(items) else "ok",
+                items=items,
+                secondary=[{"label": "Running", "value": running}, {"label": "Stopped", "value": len(items) - running}],
+                metrics={"running": float(running)},
+            )
         containers = (part("docker") or {}).get("containers") or []
         running_c = sum(1 for c in containers if str(c.get("state", "")).upper() == "RUNNING")
         vms = part("vms")
@@ -296,6 +460,58 @@ class UnraidAdapter(Adapter):
             metrics={"running": float(running_c)},
         )
 
+    async def action(self, widget_kind: str, action_id: str, params: dict[str, Any], config: dict[str, Any],
+                     options: dict[str, Any], ctx: Context) -> str:
+        """Run one confirmed Unraid control with the target passed as a variable."""
+        mutations = CONTROL_MUTATIONS.get(widget_kind)
+        if mutations is None or action_id not in mutations:
+            raise AdapterError("Unknown Unraid action.", code="no_such_action")
+        raw = params.get("id")
+        if raw is None or raw == "":
+            raise AdapterError("No container or VM was named.", code="missing_param")
+        target = plain_target(raw)
+        if not target:
+            raise AdapterError("The container or VM id is not a plain name.", code="bad_param")
+        field, query = mutations[action_id]
+        try:
+            payload = await self._graphql(config, ctx, query, variables={"id": target})
+        except AuthFailed as failure:
+            raise AdapterError(
+                f"Unraid refused the {widget_kind} {action_id} action with HTTP {failure.status or 403}. "
+                "The API key may lack write permission.",
+                code="auth_failed",
+                hint="Controls need a write-enabled Unraid API key with Docker and VM permissions; a read-only key cannot run them.",
+            ) from failure
+        except AdapterError as failure:
+            if failure.code == "http_error":
+                raise AdapterError(
+                    f"Unraid refused the {widget_kind} {action_id} action: {failure.message}",
+                    code="action_failed",
+                    hint="Unraid answered with an error. Check the connection and the Unraid system log.",
+                ) from failure
+            raise
+        errors = payload.get("errors")
+        if isinstance(errors, list) and errors:
+            raise _mutation_refusal(widget_kind, action_id, errors)
+        data = payload.get("data")
+        root = "docker" if widget_kind == "docker" else "vm"
+        section = data.get(root) if isinstance(data, dict) else None
+        result = section.get(field) if isinstance(section, dict) else None
+        if result is None:
+            raise AdapterError(
+                f"Unraid answered the {widget_kind} {action_id} action without a result.",
+                code="action_failed",
+                hint="The action did not report success. Read the card again before trying once more.",
+            )
+        if result is False:
+            raise AdapterError(
+                f"Unraid did not accept the {widget_kind} {action_id} action.",
+                code="action_failed",
+                hint="Read the card again to see the current state before trying once more.",
+            )
+        noun = "VM" if widget_kind == "vms" else "Container"
+        return f"{noun} {action_id} sent."
+
     def demo(self, widget_kind: str, options: dict[str, Any], tick: int) -> WidgetData:
         cpu = fake.walk("unraid-cpu", tick, 6, 35)
         memory = fake.walk("unraid-mem", tick, 40, 52, period=600)
@@ -305,6 +521,41 @@ class UnraidAdapter(Adapter):
                               metrics={"cpu": cpu, "memory": memory})
         if widget_kind == "array":
             return WidgetData(items=[{"title": n, "subtitle": "DISK_OK", "value": f"{int(fake.walk(n, tick, 33, 40, period=900))} °C", "status": "ok", "progress": p} for n, p in [("parity", 0), ("disk1", 88), ("disk2", 64), ("disk3", 41), ("cache", 55)]])
+        if widget_kind == "docker":
+            sample = (("example-running", "RUNNING"), ("example-stopped", "EXITED"))
+            items = []
+            for name, state in sample:
+                is_running = state == "RUNNING"
+                items.append({
+                    "id": name, "title": name, "subtitle": state.title(),
+                    "status": "ok" if is_running else "bad", "state": state,
+                    "actions": container_actions(state, name),
+                })
+            return WidgetData(
+                status="warn",
+                items=items,
+                secondary=[{"label": "Running", "value": 1}, {"label": "Stopped", "value": 1}],
+                metrics={"running": 1.0},
+            )
+        if widget_kind == "vms":
+            sample = (
+                ("Example VM", "RUNNING", "9f1c2a10-0000-4000-8000-000000000001"),
+                ("Second VM", "SHUTOFF", "9f1c2a10-0000-4000-8000-000000000002"),
+            )
+            items = []
+            for name, state, domain_id in sample:
+                is_running = state == "RUNNING"
+                items.append({
+                    "id": domain_id, "title": name, "subtitle": state.title(),
+                    "status": "ok" if is_running else "bad", "state": state,
+                    "actions": vm_actions(state, domain_id),
+                })
+            return WidgetData(
+                status="warn",
+                items=items,
+                secondary=[{"label": "Running", "value": 1}, {"label": "Stopped", "value": 1}],
+                metrics={"running": 1.0},
+            )
         if widget_kind == "open_files":
             sample = (("/mnt/user/media/example-video.mkv", "smbd", "nobody", "r"),
                       ("/mnt/user/backups/example-archive.tar", "smbd", "nobody", "rw"))

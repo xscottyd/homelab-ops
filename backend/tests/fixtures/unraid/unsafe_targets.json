@@ -1,0 +1,24 @@
+{
+  "docker": {
+    "data": {
+      "docker": {
+        "containers": [
+          {"names": ["/bad name"], "state": "RUNNING"},
+          {"names": ["/../escape"], "state": "EXITED"},
+          {"names": ["/safe-container"], "state": "RUNNING"}
+        ]
+      }
+    }
+  },
+  "vms": {
+    "data": {
+      "vms": {
+        "domains": [
+          {"id": "bad id", "name": "Bad VM", "state": "RUNNING"},
+          {"id": "../escape", "name": "Escape VM", "state": "SHUTOFF"},
+          {"id": "9f1c2a10-0000-4000-8000-000000000009", "name": "Safe VM", "state": "RUNNING"}
+        ]
+      }
+    }
+  }
+}
