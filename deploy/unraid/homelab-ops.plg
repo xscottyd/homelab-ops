@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "homelab-ops">
 <!ENTITY author "xscottyd">
-<!ENTITY version "2026.12.16.5">
+<!ENTITY version "2026.12.16.6">
 <!ENTITY launch "Settings/homelab-ops">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/xscottyd/homelab-ops/feat/homelab-ops/deploy/unraid/homelab-ops.plg">
 <!ENTITY project "https://github.com/xscottyd/homelab-ops">
@@ -10,6 +10,9 @@
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="tower" min="6.12.0" pluginURL="&pluginURL;" project="&project;" readme="&readme;">
 <CHANGES>
+### 2026.12.16.6
+- Removed `limit_except GET { deny all; }` from the nginx location: on Unraid's nginx it rejected even GET with `access forbidden by rule` (403). The PHP endpoint already refuses non-GET requests with `405 method`.
+
 ### 2026.12.16.5
 - Unraid's nginx sets `auth_request` for the webGUI login check at a broader scope; the `/open-files.php` location now carries `auth_request off;` so the endpoint authenticates with its own token header instead of failing with a 500 from a 404 auth subrequest.
 
@@ -613,9 +616,6 @@ server {
         proxy_http_version 1.1;
         proxy_read_timeout 15s;
         client_max_body_size 1k;
-        limit_except GET {
-            deny all;
-        }
     }
 
     location / {
@@ -756,7 +756,7 @@ case "${1:-}" in
         ;;
 esac
 ]]></INLINE>
-<SHA256>c0c231ab5d1acc83e1de10215d4a76283dec88a7653ba22ceda44ded2c9b7941</SHA256>
+<SHA256>e714a3ddc97cf32a4e76f360ece2b5c4d21bcfd4be52e594b185a899479c32f5</SHA256>
 </FILE>
 <FILE Run="/bin/bash">
 <INLINE><![CDATA[#!/bin/bash
@@ -940,9 +940,6 @@ server {
         proxy_http_version 1.1;
         proxy_read_timeout 15s;
         client_max_body_size 1k;
-        limit_except GET {
-            deny all;
-        }
     }
 
     location / {
