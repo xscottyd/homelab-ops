@@ -10,7 +10,7 @@ The helper only reads `/proc/<pid>/fd` symlinks and optionally runs
 `smbstatus`. It never walks `/mnt/user`, never opens file contents and never
 runs `du`.
 
-Values in `<ANGLE_BRACKETS>` are placeholders for Scott to choose on the
+Values in `<ANGLE_BRACKETS>` are placeholders for the operator to choose on the
 target host. No credentials, private keys or host keys belong in this
 repository.
 

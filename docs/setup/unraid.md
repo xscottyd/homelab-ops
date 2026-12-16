@@ -40,9 +40,9 @@ the same connection still render.
   part unavailable; the adapter reports the refusal instead of inventing
   zeroes.
 
-## 2. Install the open-files helper (done by Scott)
+## 2. Install the open-files helper (done by the operator)
 
-The dashboard does not install anything on the Unraid host. Scott installs
+The dashboard does not install anything on the Unraid host. The operator installs
 `deploy/unraid/open-files-agent.py` as the root-owned executable
 `/usr/local/bin/homelab-ops-open-files` and restricts a dedicated SSH account
 to it, following `deploy/unraid/install-open-files-agent.md`. The helper only
@@ -70,9 +70,9 @@ arguments scanning `/proc` only. Verify the permissions from
 `deploy/unraid/install-open-files-agent.md`: the `.ssh` directory is `0700`,
 `authorized_keys` is `0600` and owned by the account.
 
-### Generate and install the dedicated key (Scott, interactively)
+### Generate and install the dedicated key (the operator, interactively)
 
-Scott generates the key on the dashboard machine, never in the repository and
+The operator generates the key on the dashboard machine, never in the repository and
 never in the app:
 
 ```bash
@@ -88,7 +88,7 @@ key to the host or commit it anywhere.
 
 ### Record and verify the host key
 
-On a trusted terminal, Scott obtains the host key and verifies its
+On a trusted terminal, the operator obtains the host key and verifies its
 fingerprint out of band (for example against the fingerprint shown in the
 Unraid terminal):
 
