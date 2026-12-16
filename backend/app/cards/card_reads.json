@@ -2583,6 +2583,7 @@
     "node",
     "guests",
     "map",
+    "storage",
     "summary"
    ]
   }
