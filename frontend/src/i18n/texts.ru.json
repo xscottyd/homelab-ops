@@ -550,6 +550,8 @@
     "Open a board": "Открыть панель",
     "Open alerts by level.": "Открытые оповещения по уровням.",
     "Open an address": "Открыть адрес",
+    "Open files": "Открытые файлы",
+    "Open files under /mnt/user on the Unraid host; owner/admin only, never on a shared or kiosk board.": "Открытые файлы в /mnt/user на хосте Unraid; только для владельца/администратора, никогда на общей доске или доске киоска.",
     "Open in a new tab": "Открывать в новой вкладке",
     "Open requests with approve as an action, from a Jellyseerr instance.": "Открытые запросы с одобрением как действием, из экземпляра Jellyseerr.",
     "Open requests with approve as an action, from an Overseerr instance.": "Открытые запросы с одобрением как действием, из экземпляра Overseerr.",

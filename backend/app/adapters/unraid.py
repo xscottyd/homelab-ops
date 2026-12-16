@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import UTC, datetime
 from typing import Any
 
+from ..services import unraid_open_files
 from . import demo as fake
 from .base import (
     Adapter,
@@ -44,6 +46,11 @@ from .base import (
 
 #: Which VM query shape answered last, remembered per integration in ``ctx.cache``.
 VMS_SHAPE_KEY = "unraid:vms_shape"
+
+#: How many open-file rows a card displays at once (the service still caps at 200).
+OPEN_FILES_DISPLAY_LIMIT = 50
+#: A snapshot older than this is shown as stale rather than current.
+OPEN_FILES_STALE_SECONDS = 180.0
 
 #: Unraid 7.3 exposes ``domains`` (with stable ids); 7.2 exposes ``domain``.
 VMS_QUERIES = {
@@ -119,6 +126,7 @@ class UnraidAdapter(Adapter):
         WidgetType(kind="system", label="System", description="CPU, memory, array usage and uptime.", renderer="stats", default_size=(4, 2), refresh_seconds=20, metrics=("cpu", "memory")),
         WidgetType(kind="array", label="Array disks", description="Every array disk with usage, temperature and status.", renderer="list", default_size=(3, 3), refresh_seconds=120),
         WidgetType(kind="guests", label="Containers and VMs", description="Running and stopped containers and VMs.", renderer="value", default_size=(2, 2), min_size=(1, 1), refresh_seconds=30, metrics=("running",)),
+        WidgetType(kind="open_files", label="Open files", description="Open files under /mnt/user on the Unraid host; owner/admin only, never on a shared or kiosk board.", renderer="list", default_size=(4, 3), min_size=(2, 2), refresh_seconds=60),
     )
 
     async def _graphql(self, config: dict[str, Any], ctx: Context, query: str) -> dict[str, Any]:
@@ -198,6 +206,31 @@ class UnraidAdapter(Adapter):
         return text
 
     async def fetch(self, widget_kind: str, config: dict[str, Any], options: dict[str, Any], ctx: Context) -> WidgetData:
+        if widget_kind == "open_files":
+            snapshot = await unraid_open_files.snapshot(config, ctx)
+            shown = snapshot.files[:OPEN_FILES_DISPLAY_LIMIT]
+            items = []
+            for one in shown:
+                subtitle = " · ".join(part for part in (one.process, one.user, one.mode) if part)
+                items.append({
+                    "title": one.path,
+                    "subtitle": subtitle,
+                    "status": "warn" if "w" in (one.mode or "").lower() else "ok",
+                })
+            age = (datetime.now(UTC) - snapshot.generated_at).total_seconds()
+            stale = age > OPEN_FILES_STALE_SECONDS
+            truncated = snapshot.truncated or snapshot.count > len(shown)
+            return WidgetData(
+                status="warn" if stale or truncated else "ok",
+                items=items,
+                meta={
+                    "total": snapshot.count,
+                    "shown": len(items),
+                    "truncated": truncated,
+                    "stale": stale,
+                    "generated_at": snapshot.generated_at.isoformat(),
+                },
+            )
         needs = NEEDS.get(widget_kind, NEEDS["guests"])
         found = await self._parts(config, ctx, needs)
         # Without its first part a card has nothing to show; the others may be missing.
@@ -267,6 +300,12 @@ class UnraidAdapter(Adapter):
                               metrics={"cpu": cpu, "memory": memory})
         if widget_kind == "array":
             return WidgetData(items=[{"title": n, "subtitle": "DISK_OK", "value": f"{int(fake.walk(n, tick, 33, 40, period=900))} °C", "status": "ok", "progress": p} for n, p in [("parity", 0), ("disk1", 88), ("disk2", 64), ("disk3", 41), ("cache", 55)]])
+        if widget_kind == "open_files":
+            sample = (("/mnt/user/media/example-video.mkv", "smbd", "nobody", "r"),
+                      ("/mnt/user/backups/example-archive.tar", "smbd", "nobody", "rw"))
+            items = [{"title": path, "subtitle": f"{process} · {user} · {mode}", "status": "warn" if "w" in mode else "ok"}
+                     for path, process, user, mode in sample]
+            return WidgetData(items=items)
         return WidgetData(primary={"label": "Containers running", "value": 14, "unit": "/ 16"}, secondary=[{"label": "VMs", "value": "2 / 3"}], metrics={"running": 14.0})
 
 

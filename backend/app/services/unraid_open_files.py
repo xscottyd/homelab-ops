@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from ..adapters.base import AdapterError
+from ..adapters.base import AdapterError, Context
 
 #: Hard cap on entries returned to the widget.
 MAX_ENTRIES = 200
@@ -264,6 +264,25 @@ def _to_text(value: Any, what: str, max_bytes: int) -> str:
 def _bounded_stderr(text: str) -> str:
     cleaned = " ".join(text.split())
     return cleaned[:300]
+
+
+async def snapshot(config: dict[str, Any], ctx: Context) -> OpenFiles:
+    """Read the current open-files snapshot for one Unraid connection.
+
+    The forced-command SSH transport lands in a later slice. Until it is
+    wired in this raises an actionable :class:`AdapterError` instead of
+    pretending the host has no open files; the widget already calls here, so
+    only this body changes when the transport arrives.
+    """
+    _ = (config, ctx)
+    raise AdapterError(
+        "The Unraid open-files helper transport is not configured yet.",
+        code="unraid_open_files_unavailable",
+        hint=(
+            "Configure the restricted open-files helper connection on the Unraid integration; "
+            "the card cannot read open files without it."
+        ),
+    )
 
 
 def parse_command_result(

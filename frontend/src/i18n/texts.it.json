@@ -550,6 +550,8 @@
     "Open a board": "Apri una bacheca",
     "Open alerts by level.": "Allarmi aperti per livello.",
     "Open an address": "Apri un indirizzo",
+    "Open files": "File aperti",
+    "Open files under /mnt/user on the Unraid host; owner/admin only, never on a shared or kiosk board.": "File aperti in /mnt/user sull'host Unraid; solo proprietario/amministratore, mai su una bacheca condivisa o kiosk.",
     "Open in a new tab": "Apri in una nuova scheda del browser",
     "Open requests with approve as an action, from a Jellyseerr instance.": "Richieste aperte con l'approvazione come azione, da un'istanza Jellyseerr.",
     "Open requests with approve as an action, from an Overseerr instance.": "Richieste aperte con l'approvazione come azione, da un'istanza Overseerr.",

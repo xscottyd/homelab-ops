@@ -550,6 +550,8 @@
     "Open a board": "開啟看板",
     "Open alerts by level.": "按級別顯示未處理的警報。",
     "Open an address": "開啟位址",
+    "Open files": "開啟的檔案",
+    "Open files under /mnt/user on the Unraid host; owner/admin only, never on a shared or kiosk board.": "/mnt/user 下 Unraid 主機上開啟的檔案；僅限擁有者/管理員，不可放在共用或自助終端看板上。",
     "Open in a new tab": "在新標籤頁中開啟",
     "Open requests with approve as an action, from a Jellyseerr instance.": "來自 Jellyseerr 實例的待處理請求，可執行批准操作。",
     "Open requests with approve as an action, from an Overseerr instance.": "來自 Overseerr 實例的待處理請求，可執行批准操作。",

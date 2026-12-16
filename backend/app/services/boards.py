@@ -6,7 +6,7 @@ import re
 from typing import Any
 
 import yaml
-from fastapi import HTTPException
+from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -15,7 +15,7 @@ from ..adapters.base import DEFAULT_MIN, RENDERER_MIN
 from ..adapters.custom import AWAITING
 from ..cards import store as card_store
 from ..deps import error, require_integration
-from ..models import Board, Integration, Page, Role, User, Widget
+from ..models import Board, BoardShare, Integration, KioskToken, Page, Role, User, Widget
 from . import app_keys, grid, holders
 from . import health as health_service
 from .integrations import export_config, store_config
@@ -36,6 +36,51 @@ HOMELAB_PAGES = (
     ("Cameras", "cameras", "cards"),
     ("Alerts", "alerts", "cards"),
 )
+
+#: Widget kinds whose data is too revealing to sit on a shared or kiosk-visible board.
+SENSITIVE_WIDGET_KINDS = frozenset({"unraid.open_files"})
+SENSITIVE_WIDGET_SHARED_MESSAGE = (
+    "unraid.open_files shows raw file paths and cannot be placed on a shared or kiosk-visible board."
+)
+
+
+def is_sensitive_widget_kind(kind: str | None) -> bool:
+    return kind in SENSITIVE_WIDGET_KINDS
+
+
+def board_has_sensitive_widget(db: Session, board_id: int) -> bool:
+    """Whether this board holds any widget whose data cannot be shared."""
+    return db.scalar(
+        select(Widget.id).join(Page).where(Page.board_id == board_id, Widget.kind.in_(SENSITIVE_WIDGET_KINDS)).limit(1)
+    ) is not None
+
+
+def board_is_shared_or_kiosk(db: Session, board: Board) -> bool:
+    """Whether anybody beyond the owner (or a live kiosk link) can see this board.
+
+    A revoked kiosk row does not count: its link no longer opens the board.
+    """
+    if db.scalar(select(BoardShare.id).where(BoardShare.board_id == board.id).limit(1)) is not None:
+        return True
+    return db.scalar(
+        select(KioskToken.id).where(KioskToken.board_id == board.id, KioskToken.revoked.is_(False)).limit(1)
+    ) is not None
+
+
+def refuse_sensitive_widget_shared() -> None:
+    raise error("sensitive_widget_shared", SENSITIVE_WIDGET_SHARED_MESSAGE, status.HTTP_409_CONFLICT)
+
+
+def refuse_sensitive_widget_on_shared_board(db: Session, board: Board, kind: str | None) -> None:
+    """Refuse placing (or keeping) a sensitive widget on a shared or kiosk-visible board."""
+    if is_sensitive_widget_kind(kind) and board_is_shared_or_kiosk(db, board):
+        refuse_sensitive_widget_shared()
+
+
+def refuse_sensitive_widget_sharing(db: Session, board: Board) -> None:
+    """Refuse sharing a board or making a kiosk link for it while it holds a sensitive widget."""
+    if board_has_sensitive_widget(db, board.id):
+        refuse_sensitive_widget_shared()
 
 
 def add_homelab_pages(db: Session, board: Board) -> list[Page]:
@@ -790,7 +835,9 @@ MAX_PAGES = 50
 MAX_WIDGETS = 300
 
 
-def _read_the_whole_thing_first(db: Session, document: dict, user: User | None, allow_locked: bool) -> None:
+def _read_the_whole_thing_first(
+    db: Session, document: dict, user: User | None, allow_locked: bool, *, replace: Board | None = None,
+) -> None:
     """Every objection raised before anything is touched.
 
     ⚠️ The order used to be the other way round. Replacing a board deleted all
@@ -828,6 +875,8 @@ def _read_the_whole_thing_first(db: Session, document: dict, user: User | None, 
                 adapter.widget(widget_kind)
             except KeyError as unknown:
                 raise ImportError_(f"Unknown widget kind {kind!r} in {where}.") from unknown
+            if replace is not None:
+                refuse_sensitive_widget_on_shared_board(db, replace, kind)
             options = widget_doc.get("options")
             if options is not None and not isinstance(options, dict):
                 raise ImportError_(f"The options of {where} have to be a mapping.")
@@ -991,7 +1040,7 @@ def import_board(
         for one in (db.scalars(select(Widget).join(Page).where(Page.board_id == replace.id, Widget.kind.like("custom.%"))) if replace is not None else [])
         if not (one.options or {}).get(AWAITING)
     )
-    _read_the_whole_thing_first(db, document, user, allow_locked)
+    _read_the_whole_thing_first(db, document, user, allow_locked, replace=replace)
     meta = document.get("board") or {}
     name = str(meta.get("name") or "Imported board")
     # Integrations: matched by name, created when missing.

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,7 @@ import respx
 from app.adapters import get_adapter
 from app.adapters.base import AdapterError, Context
 from app.adapters.unraid import UnraidAdapter
+from app.services import unraid_open_files
 
 URL = "https://tower.example.com"
 CONFIG = {"url": URL, "api_key": "key"}
@@ -248,3 +250,118 @@ async def test_partial_forbidden_docker_keeps_the_other_parts_rendering(ctx: Con
     assert text.startswith("Unraid answers, array is STARTED.")
     assert "Unraid refused the docker part: Forbidden resource" in text
     assert "vms" not in text
+
+
+def _open_files_document(
+    count: int,
+    *,
+    generated_at: datetime | None = None,
+    truncated: bool = False,
+    mode: str = "r",
+) -> str:
+    moment = (generated_at or datetime.now(UTC)).isoformat().replace("+00:00", "Z")
+    return json.dumps({
+        "generated_at": moment,
+        "truncated": truncated,
+        "files": [
+            {
+                "pid": index + 1,
+                "process": "smbd",
+                "user": "nobody",
+                "mode": mode,
+                "path": f"/mnt/user/media/example-{index:03d}.mkv",
+                "share": "media",
+            }
+            for index in range(count)
+        ],
+    })
+
+
+def test_open_files_widget_is_declared_as_an_unshareable_list() -> None:
+    widget = get_adapter("unraid").widget("open_files")
+    assert widget.renderer == "list"
+    assert widget.refresh_seconds == 60
+    assert widget.metrics == ()
+    assert widget.default_size[0] >= widget.min_size[0]
+    assert widget.default_size[1] >= widget.min_size[1]
+    assert "shared" in widget.description.lower() or "kiosk" in widget.description.lower()
+
+
+@respx.mock
+async def test_open_files_fetch_maps_a_fresh_snapshot(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_snapshot(config: dict[str, Any], context: Context) -> unraid_open_files.OpenFiles:
+        return unraid_open_files.parse_output(_open_files_document(1))
+
+    monkeypatch.setattr(unraid_open_files, "snapshot", fake_snapshot)
+    data = await get_adapter("unraid").fetch("open_files", CONFIG, {}, ctx)
+    assert data.status == "ok"
+    assert data.items == [{
+        "title": "/mnt/user/media/example-000.mkv",
+        "subtitle": "smbd · nobody · r",
+        "status": "ok",
+    }]
+    assert data.meta["total"] == 1 and data.meta["truncated"] is False
+    assert data.meta["stale"] is False
+    assert not ctx.cache.get("unraid:metrics"), "open_files must not ask the GraphQL parts"
+
+
+@respx.mock
+async def test_open_files_fetch_caps_display_and_marks_truncated(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_snapshot(config: dict[str, Any], context: Context) -> unraid_open_files.OpenFiles:
+        return unraid_open_files.parse_output(_open_files_document(120, mode="rw"))
+
+    monkeypatch.setattr(unraid_open_files, "snapshot", fake_snapshot)
+    data = await get_adapter("unraid").fetch("open_files", CONFIG, {}, ctx)
+    assert len(data.items) == 50
+    assert data.meta["total"] == 120
+    assert data.meta["shown"] == 50
+    assert data.meta["truncated"] is True
+    assert data.status == "warn"
+    assert data.items[0]["subtitle"] == "smbd · nobody · rw"
+    assert data.items[0]["status"] == "warn"
+
+
+@respx.mock
+async def test_open_files_fetch_marks_a_stale_snapshot(ctx: Context, monkeypatch: pytest.MonkeyPatch) -> None:
+    old = datetime.now(UTC) - timedelta(hours=2)
+
+    async def fake_snapshot(config: dict[str, Any], context: Context) -> unraid_open_files.OpenFiles:
+        return unraid_open_files.parse_output(_open_files_document(1, generated_at=old))
+
+    monkeypatch.setattr(unraid_open_files, "snapshot", fake_snapshot)
+    data = await get_adapter("unraid").fetch("open_files", CONFIG, {}, ctx)
+    assert data.status == "warn"
+    assert data.meta["stale"] is True
+    assert len(data.items) == 1
+
+
+@respx.mock
+async def test_open_files_without_transport_raises_instead_of_an_empty_healthy_list(ctx: Context) -> None:
+    with pytest.raises(AdapterError) as refused:
+        await get_adapter("unraid").fetch("open_files", CONFIG, {}, ctx)
+    assert refused.value.code == "unraid_open_files_unavailable"
+    assert "transport" in refused.value.message.lower()
+
+
+@respx.mock
+async def test_open_files_transport_failure_raises_instead_of_an_empty_healthy_list(
+    ctx: Context, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def broken_transport(config: dict[str, Any], context: Context) -> unraid_open_files.OpenFiles:
+        raise AdapterError(
+            "The Unraid open-files helper failed: exit status 1: permission denied",
+            code="unraid_open_files_command_failed",
+        )
+
+    monkeypatch.setattr(unraid_open_files, "snapshot", broken_transport)
+    with pytest.raises(AdapterError) as refused:
+        await get_adapter("unraid").fetch("open_files", CONFIG, {}, ctx)
+    assert refused.value.code == "unraid_open_files_command_failed"
+
+
+def test_open_files_demo_uses_only_synthetic_mnt_user_paths() -> None:
+    data = get_adapter("unraid").demo("open_files", {}, 0)
+    assert data.items, "the demo card shows sample rows"
+    assert all(str(item["title"]).startswith("/mnt/user/") for item in data.items)
+    assert all(item["status"] in ("ok", "warn") for item in data.items)
+    assert all(" · " in item["subtitle"] for item in data.items)

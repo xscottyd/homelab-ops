@@ -61,6 +61,7 @@ from ..services.boards import (
     clean_cards,
     keep_awaiting,
     place_widget,
+    refuse_sensitive_widget_on_shared_board,
     refuse_unshared_card,
     remove_from_layouts,
     widget_view,
@@ -171,6 +172,7 @@ def create_widget(page_id: int, body: WidgetCreate, user: CurrentUser, db: DbSes
         raise error("not_found", "There is no such page.", status.HTTP_404_NOT_FOUND)
     board, _ = require_board_id(db, page.board_id, user, "edit")
     _refuse_unless_cards(page)
+    refuse_sensitive_widget_on_shared_board(db, board, body.kind)
     refuse_unshared_card(db, body.kind, body.options, user)
     _validate_kind(db, body.kind, body.integration_id, user)
     _validate_custom(db, body.kind, body.integration_id, body.options, body.refresh_seconds)
@@ -210,6 +212,7 @@ def create_widget(page_id: int, body: WidgetCreate, user: CurrentUser, db: DbSes
 def patch_widget(widget_id: int, body: WidgetPatch, user: CurrentUser, db: DbSession) -> dict:
     widget, page = _widget(db, widget_id)
     board, _ = require_board_id(db, page.board_id, user, "edit")
+    refuse_sensitive_widget_on_shared_board(db, board, widget.kind)
     _refuse_other_card(db, widget, body.options, user)
     before = dict(widget.options or {})
     if body.integration_id is not None or body.clear_integration:
@@ -373,6 +376,7 @@ def move_widgets(body: WidgetMove, user: CurrentUser, db: DbSession) -> dict:
             if from_board.provisioned:
                 raise error("provisioned", "This board comes from a file on the server; change the file instead.", status.HTTP_409_CONFLICT)
             boards[from_board.id] = from_board
+        refuse_sensitive_widget_on_shared_board(db, to_board, widget.kind)
         if page.board_id != to_board.id and user.role != Role.admin.value:
             if widget.integration is not None and widget.integration.admin_only:
                 raise error("integration_locked", f"{widget.title or widget.kind} reads a connection reserved for administrators and stays on its board.", status.HTTP_403_FORBIDDEN)
@@ -481,6 +485,7 @@ def copy_widgets(body: WidgetCopy, user: CurrentUser, db: DbSession) -> dict:
         # ⚠️ A copy is a card placed anew: a custom card nobody released for users stays an administrator's to place
         # (KARTEN-11 AC-3; H2 of a review of 1.0.2).
         refuse_unshared_card(db, widget.kind, widget.options, user)
+        refuse_sensitive_widget_on_shared_board(db, to_board, widget.kind)
         sources.append((widget, page))
 
     to_columns = grid.columns(to_board.settings)
@@ -504,6 +509,7 @@ def copy_widgets(body: WidgetCopy, user: CurrentUser, db: DbSession) -> dict:
             card = inside.get(number)
             if card is None or card.kind in GROUP_KINDS or not _may_copy(db, card, user):
                 continue
+            refuse_sensitive_widget_on_shared_board(db, to_board, card.kind)
             copied = _twin(db, card, target.id)
             taken.append(copied)
             held.append((copied, card, page))

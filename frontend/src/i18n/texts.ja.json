@@ -550,6 +550,8 @@
     "Open a board": "ボードを開く",
     "Open alerts by level.": "レベル別の未解決アラート。",
     "Open an address": "アドレスを開く",
+    "Open files": "開いているファイル",
+    "Open files under /mnt/user on the Unraid host; owner/admin only, never on a shared or kiosk board.": "Unraid ホストの /mnt/user 配下の開いているファイル。所有者/管理者専用で、共有ボードやキオスクのボードには置けません。",
     "Open in a new tab": "新しいタブで開く",
     "Open requests with approve as an action, from a Jellyseerr instance.": "Jellyseerrインスタンスの未処理のリクエストと、アクションとしての承認。",
     "Open requests with approve as an action, from an Overseerr instance.": "Overseerrインスタンスの未処理のリクエストと、アクションとしての承認。",

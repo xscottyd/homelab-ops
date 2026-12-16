@@ -2104,6 +2104,8 @@
     "Open a board": "Відкрити дошку",
     "Open alerts by level.": "Відкриті сповіщення за рівнем.",
     "Open an address": "Відкрити адресу",
+    "Open files": "Відкриті файли",
+    "Open files under /mnt/user on the Unraid host; owner/admin only, never on a shared or kiosk board.": "Відкриті файли в /mnt/user на хості Unraid; лише для власника/адміністратора, ніколи на спільній дошці чи дошці кіоску.",
     "Open in a new tab": "Відкрити в новій вкладці",
     "Open requests with approve as an action, from a Jellyseerr instance.": "Відкриті запити зі схваленням як дією, з екземпляра Jellyseerr.",
     "Open requests with approve as an action, from an Overseerr instance.": "Відкриті запити зі схваленням як дією, з екземпляра Overseerr.",

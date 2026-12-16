@@ -69,6 +69,7 @@ from ..services.boards import (
     ImportError_,
     board_summary,
     board_view,
+    refuse_sensitive_widget_sharing,
     unique_page_slug,
     unique_slug,
 )
@@ -577,6 +578,7 @@ def put_shares(slug: str, body: SharesBody, user: CurrentUser, db: DbSession) ->
     board, permission = require_board(db, slug, user, "edit")
     if permission != "owner":
         raise error("forbidden", "Only the owner or an administrator may share a board.", status.HTTP_403_FORBIDDEN)
+    refuse_sensitive_widget_sharing(db, board)
     for share in list(board.shares):
         db.delete(share)
     for entry in body.shares:
@@ -718,6 +720,7 @@ def create_kiosk_token(slug: str, body: KioskCreate, user: PasswordUser, db: DbS
     # display that could. Nobody hands out more than they hold.
     if body.allow_actions and permission not in ("act", "owner"):
         raise error("forbidden", "You may not give a display the right to act on this board.", status.HTTP_403_FORBIDDEN)
+    refuse_sensitive_widget_sharing(db, board)
     token, token_hash, prefix = new_opaque_token("nk")
     ends = utcnow() + timedelta(days=body.expires_days) if body.expires_days else None
     row = KioskToken(board_id=board.id, name=body.name, token_hash=token_hash, prefix=prefix, allow_actions=body.allow_actions,

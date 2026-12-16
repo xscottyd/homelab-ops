@@ -550,6 +550,8 @@
     "Open a board": "Een bord openen",
     "Open alerts by level.": "Open meldingen per niveau.",
     "Open an address": "Een adres openen",
+    "Open files": "Open bestanden",
+    "Open files under /mnt/user on the Unraid host; owner/admin only, never on a shared or kiosk board.": "Open bestanden onder /mnt/user op de Unraid-host; alleen eigenaar/beheerder, nooit op een gedeeld of kioskbord.",
     "Open in a new tab": "In een nieuw tabblad openen",
     "Open requests with approve as an action, from a Jellyseerr instance.": "Open aanvragen met goedkeuren als actie, van een Jellyseerr-instantie.",
     "Open requests with approve as an action, from an Overseerr instance.": "Open aanvragen met goedkeuren als actie, van een Overseerr-instantie.",
