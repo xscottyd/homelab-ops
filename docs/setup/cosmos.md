@@ -171,7 +171,93 @@ The connection should show Cosmos guest metrics and container state. Keep
 Unraid's VM state card separate: a running VM can still have an unhealthy
 guest, and Glances/Docker errors must surface as errors rather than zeroes.
 
-## 6. Verification (from the dashboard LXC unless noted)
+## 6. Guarded container update/recreate (write-enabled profile)
+
+The Docker containers card offers an **Update** action on each container row
+(risk `destructive`, extra confirmation). It is a mediated backend workflow,
+not a raw Docker API passthrough: the browser sends only the container id the
+card last offered, and the server rejects any image reference, config, volume,
+mount or name supplied by the browser (and any container the card did not
+offer). The workflow lives in `backend/app/services/docker_updates.py`.
+
+What the dashboard does for the selected container:
+
+1. Inspects it with `GET /containers/{id}/json`. A missing container is
+   refused with `not_found`.
+2. Refuses containers owned by Unraid: the Unraid Docker Manager writes the
+   label `net.unraid.docker.managed` (any non-empty value other than
+   `false`/`0`/`no`/`none`). These fail with code `managed_elsewhere` and a
+   hint to update from the Unraid dashboard's Docker tab or the dashboard's
+   Unraid integration (`updateContainer`), so Unraid's template and labels
+   stay owned by Unraid. Compose-managed containers are **not** refused.
+3. Resolves the image only from the container's own `Config.Image`, compares
+   local `RepoDigests` (`GET /images/json`) with the registry digest
+   (`GET /distribution/{image}/json`), and when it is already current returns
+   "already up to date" without pulling or touching any container.
+4. Pulls that exact image reference with
+   `POST /images/create?fromImage=<repo>&tag=<tag>` and inspects the pulled
+   image. If the new image reports no operating system/architecture, or a
+   platform incompatible with the old image, the update is refused with
+   `incompatible_image` before anything is stopped. The new image's changed
+   Entrypoint/Cmd/ExposedPorts are not applied: the replacement keeps the old
+   container's config and gets the new image layers.
+5. Creates a replacement under the temporary name
+   `<name>-homelab-ops-new-<short>` with the old container's safe config:
+   Config `Image` (same reference), `Env`, `Cmd`, `Entrypoint`, `Labels`
+   (including `com.docker.compose.project/service/config-hash`), `ExposedPorts`,
+   `WorkingDir`, `User`, `Healthcheck`, `StopSignal`, `StopTimeout`;
+   HostConfig `Binds`, `PortBindings`, `RestartPolicy`, `NetworkMode`,
+   `Devices`, `CapAdd`/`CapDrop`, `ReadonlyRootfs`, `Tmpfs`, `Mounts`,
+   `ExtraHosts`, `LogConfig`, `Ulimits` and memory/CPU limits as present; and
+   the same networks with the same aliases and the original name. Privileged
+   and other unlisted fields are not copied, and bind paths are unchanged. A
+   name collision (HTTP 409) or create failure is reported with the engine's
+   message, leaving the old container untouched and stopping nothing.
+6. Cuts over: stops the old container with a bounded timeout, renames the old
+   to `<name>-homelab-ops-old-<short>`, renames the new container to the
+   original name, starts it, then health-checks it by polling
+   `GET /containers/{new}/json` for up to 30 seconds (2-second poll). With a
+   Healthcheck it waits for `healthy`; without one it waits a short settle and
+   requires `State.Running`. `unhealthy`, exited/dead/restarting or a timeout
+   fails the update.
+7. Rolls back on any failure after the old container was stopped: removes the
+   replacement (`DELETE /containers/{new}?force=1`), renames the old back to
+   the original name, starts it and verifies it is running. A restored old
+   container reports `rolled_back`; if rollback itself fails the action fails
+   with `rollback_failed` naming the state of both containers. A failure
+   before the old container was stopped only removes the replacement (and a
+   create failure leaves nothing behind, because no container was created).
+
+The old container is **not** deleted by the update: it is retained stopped for
+rollback under `<name>-homelab-ops-old-<short>` (six hexadecimal characters),
+and the success message names it. Once Scott has verified the updated
+container, remove the retained container on the Docker host (Cosmos) with:
+
+```bash
+docker rm <name>-homelab-ops-old-<short>
+```
+
+`docker rm -f <name>-homelab-ops-old-<short>` is only needed if it was somehow
+started again. If an update reported `rollback_failed`, inspect both named
+containers before removing or starting anything.
+
+The read-only socket proxy profile (`POST=0` on port `2375`) **cannot** run this
+workflow: pulling, creating, stopping, renaming and deleting containers all
+need write requests. It requires the deliberately separate write-enabled
+profile on port `2376`, reachable only from `<dashboard-lxc-ip>` (same host
+firewall allowlist plus `DOCKER-USER` rule as port `2375`, never Nginx Proxy
+Manager, Cosmos reverse proxy, router forward or tunnel). Enabling that profile
+and pointing the Docker connection at `tcp://<cosmos-host-ip>:2376` is a
+separate Scott-approved change; a Docker socket remains root-equivalent on
+Cosmos, and enabling the profile is not part of a routine deploy.
+
+Live update testing requires **Scott's named disposable container and an
+approved time window**. Until then, tests use mocked engine answers only; do
+not test updates on production containers, and after a live test verify the
+recreated container's Compose/Unraid ownership labels and appdata mount paths
+are unchanged.
+
+## 7. Verification (from the dashboard LXC unless noted)
 
 These are checks for the approved live deployment. Run them from
 `<dashboard-lxc-ip>` to prove the allowed source works; then run the negative
@@ -221,7 +307,7 @@ curl --max-time 5 -sS http://<cosmos-host-ip>:61208/api/4/system
 curl --max-time 5 -sS http://<cosmos-host-ip>:2375/version
 ```
 
-## 7. Deliberately not allowed
+## 8. Deliberately not allowed
 
 - No reverse-proxy exposure of Glances or the socket proxy (no Nginx Proxy
   Manager, no Cosmos reverse proxy, no router forward, no tunnel).
@@ -233,7 +319,7 @@ curl --max-time 5 -sS http://<cosmos-host-ip>:2375/version
   markdown, tickets or git.
 - No source other than `<dashboard-lxc-ip>` reaching tcp/61208 or tcp/2375.
 
-## 8. Rollback
+## 9. Rollback
 
 Stop and remove each stack on the Cosmos host:
 
@@ -251,7 +337,7 @@ save the persistent ruleset. After rollback, confirm both ports are closed from
 the dashboard LXC. Remove `<env-file-path>` only after the dashboard no longer
 needs the credential (or rotate it first).
 
-## 9. Rotate the Glances password
+## 10. Rotate the Glances password
 
 1. Generate a new password on Cosmos as in section 1 and update
    `GLANCES_PASSWORD` in `<env-file-path>` (mode `0600`).
@@ -270,7 +356,7 @@ The socket proxy has no application credential to rotate; change its access by
 updating the firewall allowlist and recreating the container when its
 address/profile changes.
 
-## 10. Common failures
+## 11. Common failures
 
 - **HTTP 401 from Glances**: wrong `GLANCES_USER`/`GLANCES_PASSWORD`, a curl
   call without `-u`, or the dashboard saved an old password after a rotation.

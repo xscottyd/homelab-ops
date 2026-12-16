@@ -8,6 +8,7 @@ through httpx, without the docker SDK.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -50,6 +51,15 @@ CONTAINER_ACTIONS = {
     "unpause": Action(id="unpause", label="Resume", icon="play"),
 }
 
+#: The mediated one-container update/recreate action. It is kept out of
+#: ``CONTAINER_ACTIONS`` because that dict is also the raw lifecycle allowlist
+#: shared with the Portainer adapter, and ``update`` is not a Docker lifecycle
+#: endpoint: it runs the workflow in ``services.docker_updates``. Its label and
+#: icon match the existing translated "Update" action used for Unraid.
+UPDATE_ACTION = Action(id="update", label="Update", icon="download", confirm=True)
+#: Everything the central control policy registers for the docker adapter.
+DOCKER_CONTROL_ACTIONS = frozenset(CONTAINER_ACTIONS) | {"update"}
+
 
 def docker_client(config: dict[str, Any]) -> httpx.AsyncClient:
     """A client bound to the configured engine address."""
@@ -83,9 +93,31 @@ async def engine_get(config: dict[str, Any], ctx: Context, path: str, params: di
     if response.status_code == 403:
         raise AdapterError("The Docker engine refused the request.", code="forbidden",
                            hint="Is the socket mounted read-only, or is a socket proxy blocking this call?")
+    if response.status_code == 404:
+        raise AdapterError("The Docker engine could not find it.", code="not_found",
+                           hint="The container or image may have been removed or renamed.")
     if response.status_code >= 400:
         raise AdapterError(f"The Docker engine answered with HTTP {response.status_code}.", code="http_error")
     return response.json()
+
+
+def _engine_error(response: httpx.Response) -> AdapterError:
+    """An actionable error carrying the engine's own message when it sent one."""
+    if response.status_code == 403:
+        return AdapterError(
+            "The Docker engine refused the request.", code="forbidden",
+            hint="Is the socket mounted read-only, or is a socket proxy blocking this call?",
+        )
+    detail = ""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        detail = str(body.get("message") or body.get("error") or "").strip()
+    if not detail:
+        detail = f"The Docker engine answered with HTTP {response.status_code}."
+    return AdapterError(detail, code="action_failed")
 
 
 async def engine_post(config: dict[str, Any], ctx: Context, path: str) -> None:
@@ -97,12 +129,59 @@ async def engine_post(config: dict[str, Any], ctx: Context, path: str) -> None:
     if response.status_code == 304:
         return
     if response.status_code >= 400:
-        detail = ""
-        try:
-            detail = response.json().get("message", "")
-        except ValueError:
-            pass
-        raise AdapterError(detail or f"The Docker engine answered with HTTP {response.status_code}.", code="action_failed")
+        error = _engine_error(response)
+        raise AdapterError(error.message, code="action_failed")
+
+
+async def engine_post_json(
+    config: dict[str, Any], ctx: Context, path: str,
+    params: dict[str, Any] | None = None, *, json_body: dict[str, Any] | None = None,
+) -> Any:
+    """A POST that may carry query parameters and a JSON body, returning the engine's JSON answer.
+
+    Used by the mediated update workflow (pull, create, rename, start). A 204 or
+    an empty body is ``None``; Docker's pull progress stream (concatenated JSON
+    objects, one per line) is returned as a list of those objects.
+    """
+    client = _client(config, ctx)
+    try:
+        response = await client.post(path, params=params, json=json_body)
+    except httpx.HTTPError as error:
+        raise Unreachable(f"The Docker engine could not be reached: {error.__class__.__name__}.") from error
+    if response.status_code == 304 or response.status_code == 204:
+        return None
+    if response.status_code >= 400:
+        raise _engine_error(response)
+    if not response.content:
+        return None
+    try:
+        return response.json()
+    except ValueError:
+        parsed: list[Any] = []
+        for line in response.text.splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                parsed.append(json.loads(line))
+            except ValueError:
+                continue
+        return parsed or None
+
+
+async def engine_delete(
+    config: dict[str, Any], ctx: Context, path: str, params: dict[str, Any] | None = None,
+) -> None:
+    """A DELETE against the engine, with the same auth, transport and error mapping as the other helpers."""
+    client = _client(config, ctx)
+    try:
+        response = await client.delete(path, params=params)
+    except httpx.HTTPError as error:
+        raise Unreachable(f"The Docker engine could not be reached: {error.__class__.__name__}.") from error
+    if response.status_code in (204, 304):
+        return
+    if response.status_code >= 400:
+        raise _engine_error(response)
 
 
 async def registry_digest(config: dict[str, Any], ctx: Context, reference: str) -> str | None:
@@ -459,7 +538,7 @@ class DockerAdapter(Adapter):
                 **icons.logo_fields(entry.get("Image", ""), name, entry.get("Labels")),
                 "status": item_status,
                 "state": state,
-                "actions": self._actions_for(state, entry.get("Id", "")),
+                "actions": self._actions_for(state, entry.get("Id", ""), include_update=True),
             }
             usage = stats.get(entry.get("Id", ""))
             if usage:
@@ -537,7 +616,7 @@ class DockerAdapter(Adapter):
             title=wanted, state=state, ok_states=("running",),
             cpu=cpu, memory_used=used, memory_limit=limit,
             extra=extra, history=history, cpu_per_core=True,
-            actions=self._actions_for(state, entry.get("Id", "")),
+            actions=self._actions_for(state, entry.get("Id", ""), include_update=True),
         )
 
     async def _stats(self, config: dict[str, Any], ctx: Context, running: list[dict[str, Any]]) -> dict[str, tuple[float | None, float | None, float | None]]:
@@ -556,7 +635,7 @@ class DockerAdapter(Adapter):
         return dict(results)
 
     @staticmethod
-    def _actions_for(state: str, container_id: str) -> list[dict[str, Any]]:
+    def _actions_for(state: str, container_id: str, *, include_update: bool = False) -> list[dict[str, Any]]:
         if state == "running":
             names = ("restart", "stop", "pause")
         elif state == "paused":
@@ -568,6 +647,13 @@ class DockerAdapter(Adapter):
             action = CONTAINER_ACTIONS[name].model_copy()
             action.params = {"id": container_id}
             actions.append(action.model_dump())
+        if include_update:
+            # Offered on every container row, whatever its state. The update
+            # workflow itself refuses containers owned by Unraid and refuses
+            # anything the card did not offer.
+            update = UPDATE_ACTION.model_copy()
+            update.params = {"id": container_id}
+            actions.append(update.model_dump())
         return actions
 
     async def things(self, config: dict[str, Any], ctx: Context) -> dict[str, Any] | None:
@@ -589,12 +675,19 @@ class DockerAdapter(Adapter):
 
     async def action(self, widget_kind: str, action_id: str, params: dict[str, Any], config: dict[str, Any],
                      options: dict[str, Any], ctx: Context) -> str:
-        if action_id not in CONTAINER_ACTIONS:
+        if action_id != "update" and action_id not in CONTAINER_ACTIONS:
             raise AdapterError("Unknown container action.", code="no_such_action")
         container_id = str(params.get("id") or "")
         if not container_id:
             raise AdapterError("No container was named.", code="missing_param")
         container_id = path_segment(container_id, "The container")
+        if action_id == "update":
+            # The whole update/recreate workflow lives in the service, so no
+            # Docker API path, image reference, config, volume or name comes
+            # from the browser: the request named only the offered container.
+            from ..services import docker_updates
+
+            return await docker_updates.update_container(config, ctx, container_id)
         await engine_post(config, ctx, f"/containers/{container_id}/{action_id}")
         return f"Container {action_id} sent."
 
@@ -642,7 +735,7 @@ class DockerAdapter(Adapter):
                 "cpu": cpu if state == "running" else None, "memory": human_bytes(mem) if state == "running" else "",
                 "memory_percent": percent(mem, 4 * 1024 ** 3) if state == "running" else 0,
                 "value": f"{cpu:.0f}%" if state == "running" else "",
-                "actions": self._actions_for(state, f"{index:012x}"),
+                "actions": self._actions_for(state, f"{index:012x}", include_update=True),
             })
         if widget_kind == "summary":
             stopped = len(names) - running

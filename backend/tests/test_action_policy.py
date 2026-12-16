@@ -124,7 +124,7 @@ def _session_rows_for(user_id: int) -> list[Session]:
 
 def test_registry_holds_only_confirmed_docker_lifecycle_actions() -> None:
     assert set(action_security.REGISTRY) == {"docker", "unraid", "proxmox"}
-    assert set(action_security.REGISTRY["docker"]) == set(CONTAINER_ACTIONS)
+    assert set(action_security.REGISTRY["docker"]) == set(CONTAINER_ACTIONS) | {"update"}
     assert set(action_security.REGISTRY["proxmox"]) == set(PROXMOX_CONTROL_ACTIONS)
     for name in ("start", "pause", "unpause"):
         entry = action_security.policy_for("docker", name)
@@ -132,7 +132,7 @@ def test_registry_holds_only_confirmed_docker_lifecycle_actions() -> None:
         assert entry.risk == action_security.RISK_NORMAL
         assert entry.action == name
         assert callable(entry.target_validator)
-    for name in ("stop", "restart"):
+    for name in ("stop", "restart", "update"):
         entry = action_security.policy_for("docker", name)
         assert entry is not None
         assert entry.risk == action_security.RISK_DESTRUCTIVE

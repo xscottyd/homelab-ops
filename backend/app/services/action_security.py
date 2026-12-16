@@ -283,15 +283,15 @@ def _unraid_target(params: Mapping[str, Any], offered_params: Mapping[str, Any])
 
 
 def _docker_control_actions() -> dict[str, ControlAction]:
-    # The same names as ``adapters.docker.CONTAINER_ACTIONS``; the adapter
-    # test keeps the two lists in step.
+    # The same names as ``adapters.docker.CONTAINER_ACTIONS`` plus the mediated
+    # ``update`` workflow; the adapter test keeps the two lists in step.
     return {
         name: ControlAction(
             action=name,
-            risk=RISK_DESTRUCTIVE if name in ("stop", "restart") else RISK_NORMAL,
+            risk=RISK_DESTRUCTIVE if name in ("stop", "restart", "update") else RISK_NORMAL,
             target_validator=_container_target,
         )
-        for name in ("start", "stop", "restart", "pause", "unpause")
+        for name in ("start", "stop", "restart", "pause", "unpause", "update")
     }
 
 

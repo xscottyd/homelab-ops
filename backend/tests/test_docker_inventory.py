@@ -13,7 +13,7 @@ import pytest
 from app.adapters import docker as docker_module
 from app.adapters import get_adapter
 from app.adapters.base import AdapterError, Context, Unreachable
-from app.adapters.docker import container_health, local_image_digests
+from app.adapters.docker import CONTAINER_ACTIONS, container_health, local_image_digests
 
 FIXTURES = Path(__file__).parent / "fixtures" / "docker"
 CONFIG = {"host": "unix:///var/run/docker.sock"}
@@ -365,3 +365,30 @@ def test_demo_rows_carry_synthetic_health_and_update_fields() -> None:
         {"label": "Version", "value": "27.1.0 · API 1.47"},
     ]
     assert summary.meta["engine_version"] == "27.1.0" and summary.meta["api_version"] == "1.47"
+
+
+async def test_container_rows_offer_update_and_keep_existing_lifecycle_actions(
+    monkeypatch: pytest.MonkeyPatch, ctx: Context,
+) -> None:
+    paths: list[str] = []
+    install(monkeypatch, _inventory_handler(paths))
+    data = await get_adapter("docker").fetch("containers", CONFIG, {"stats": False, "show_stopped": True}, ctx)
+    rows = {item["title"]: item for item in data.items}
+
+    assert set(CONTAINER_ACTIONS) == {"start", "stop", "restart", "pause", "unpause"}, \
+        "the raw lifecycle allowlist stays untouched; update is mediated separately"
+    assert [action["id"] for action in rows["radarr"]["actions"]] == ["restart", "stop", "pause", "update"]
+    assert [action["id"] for action in rows["sonarr"]["actions"]] == ["restart", "stop", "pause", "update"]
+    assert [action["id"] for action in rows["sabnzbd"]["actions"]] == ["start", "update"]
+
+    for row_name in ("radarr", "sonarr", "sabnzbd"):
+        update = next(action for action in rows[row_name]["actions"] if action["id"] == "update")
+        assert update["label"] == "Update"
+        assert update["icon"] == "download"
+        assert update["confirm"] is True
+        assert update["danger"] is False
+        params = update["params"]
+        assert set(params) == {"id"}
+        assert len(params["id"]) == 64
+        assert params["id"].startswith(rows[row_name]["id"])
+        assert all(action["params"] == params for action in rows[row_name]["actions"])
