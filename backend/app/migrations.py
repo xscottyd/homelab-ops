@@ -304,6 +304,20 @@ def _dashboard_preferences_table(connection: Connection) -> None:
     Base.metadata.tables["dashboard_preferences"].create(bind=connection, checkfirst=True)
 
 
+def _session_step_up_column(connection: Connection) -> None:
+    """A session records when it last confirmed a password for a control action.
+
+    Existing sessions start with no confirmation at all: NULL means they have
+    never stepped up, so nothing old becomes a right to control anything.
+    """
+    _add_column(connection, "sessions", "step_up_at", "DATETIME")
+
+
+def _action_jobs_table(connection: Connection) -> None:
+    """Infrastructure actions get a durable job row that survives a restart."""
+    Base.metadata.tables["action_jobs"].create(bind=connection, checkfirst=True)
+
+
 MIGRATIONS: list[tuple[int, str, Callable[[Connection], None]]] = [
     # (version, description, function). Version 1 is create_all.
     (2, "Nexview widgets get the bundled Nexview logo", _nexview_logo),
@@ -340,6 +354,8 @@ MIGRATIONS: list[tuple[int, str, Callable[[Connection], None]]] = [
     (32, "Skins, and a skin of one's own for every account", _skins),
     (33, "Maintenance can come back every week", _maintenance_plans),
     (34, "Each account can arrange its dashboard pages", _dashboard_preferences_table),
+    (35, "A session remembers when it last confirmed who it is for a control action", _session_step_up_column),
+    (36, "Infrastructure actions are tracked as jobs that outlive a restart", _action_jobs_table),
 ]
 
 

@@ -76,6 +76,7 @@ from .routers import (
 from .routers import journal as journal_router
 from .security import prune_sessions
 from .services import (
+    action_jobs,
     backup,
     history,
     journal,
@@ -190,6 +191,7 @@ async def lifespan(app: FastAPI):
     oidc_store.sync_list()
     await nexoidc.warm()
     with db_session() as db:
+        action_jobs.recover_interrupted(db)
         integration_store.load_all(db)
         system.load_demo_flag(db)
         journal.apply_stored(db)

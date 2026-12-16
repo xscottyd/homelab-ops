@@ -3,14 +3,22 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response, UploadFile, status
 from sqlalchemy import func, select
 
 from .. import languages
 from ..config import get_settings
-from ..deps import COOKIE_NAME, CurrentUser, DbSession, PasswordUser, error, refuse_at_home
+from ..deps import (
+    COOKIE_NAME,
+    CurrentUser,
+    DbSession,
+    MemberUser,
+    PasswordUser,
+    error,
+    refuse_at_home,
+)
 from ..models import Notice, Session, User, utcnow
 from ..schemas import (
     LoginBody,
@@ -19,17 +27,20 @@ from ..schemas import (
     ResetBody,
     ResetRequest,
     SecondStepBody,
+    StepUpBody,
     TwoFactorConfirm,
     TwoFactorOff,
     UserPublic,
 )
 from ..security import (
+    STEP_UP_SECONDS,
     burn_a_password_check,
     create_session_token,
     create_step_token,
     has_usable_password,
     hash_password,
     now_ms,
+    read_session_token,
     read_step_token,
     verify_password,
 )
@@ -192,16 +203,103 @@ def second_step(body: SecondStepBody, request: Request, response: Response, db: 
     return user_public(user, request)
 
 
+@router.post("/step-up", summary="Confirm identity for a control action")
+def step_up(body: StepUpBody, request: Request, user: MemberUser, db: DbSession) -> dict:
+    """Proves the password again, plus a code when a second factor is on.
+
+    Not itself a control action: it asks for neither board ``act`` nor an
+    earlier step-up. Only a plain browser session may confirm, never a
+    passwordless home session or an API token, and the answer carries only
+    when the confirmation runs out, never a reusable token.
+    """
+    refuse_at_home(request)
+    if getattr(request.state, "auth_kind", "") != "session":
+        raise error("session_required", "Confirming an action needs a signed-in browser session.", status.HTTP_403_FORBIDDEN)
+    if not has_usable_password(user.password_hash):
+        raise error("no_password", "This account has no password to confirm.", status.HTTP_403_FORBIDDEN)
+    session = _session_for_request(request, user, db)
+    address = request.client.host if request.client else "?"
+    try:
+        login_guard.check(address, user.username)
+    except login_guard.TooManyAttempts:
+        raise error(
+            "too_many_attempts",
+            "Too many failed sign-ins. Try again in a few minutes.",
+            status.HTTP_429_TOO_MANY_REQUESTS,
+        ) from None
+    if not verify_password(body.password, user.password_hash):
+        login_guard.failed(address, user.username)
+        logger.info("A control step-up for %s was refused from %s.", user.username, address)
+        raise error("bad_credentials", "User name or password is wrong.", status.HTTP_401_UNAUTHORIZED)
+    login_guard.succeeded(address, user.username)
+    used_recovery = False
+    if two_factor.enabled(user):
+        try:
+            login_guard.check(address, user.username, per_account=CODE_TRIES, kind="2fa")
+        except login_guard.TooManyAttempts:
+            raise error(
+                "too_many_attempts", "Too many wrong codes. Try again in a few minutes.",
+                status.HTTP_429_TOO_MANY_REQUESTS,
+            ) from None
+        if body.recovery_code.strip():
+            used_recovery = two_factor.use_code(db, user, body.recovery_code)
+            ok = used_recovery
+        else:
+            ok = two_factor.check_code(db, user, body.code)
+        if not ok:
+            login_guard.failed(address, user.username, kind="2fa")
+            logger.info("A wrong second factor for a control step-up of %s from %s.", user.username, address)
+            raise error("bad_code", "That code is not right.", status.HTTP_401_UNAUTHORIZED)
+        login_guard.succeeded(address, user.username, kind="2fa")
+    now = utcnow()
+    session.step_up_at = now
+    db.commit()
+    expires = now + timedelta(seconds=STEP_UP_SECONDS)
+    logger.info(
+        "%s confirmed their identity for a control action from %s%s.", user.username, address,
+        " with a recovery code" if used_recovery else "",
+    )
+    return {"expires_at": expires.isoformat(), "seconds": STEP_UP_SECONDS}
+
+
+@router.delete("/step-up", status_code=status.HTTP_204_NO_CONTENT, summary="Forget this session's control confirmation")
+def clear_step_up(request: Request, user: MemberUser, db: DbSession) -> None:
+    """Ends the five-minute confirmation of this browser early; doing it twice is harmless."""
+    refuse_at_home(request)
+    if getattr(request.state, "auth_kind", "") != "session":
+        raise error("session_required", "Confirming an action needs a signed-in browser session.", status.HTTP_403_FORBIDDEN)
+    session = _session_for_request(request, user, db)
+    if session.step_up_at is not None:
+        session.step_up_at = None
+        db.commit()
+        logger.info("%s cleared the control confirmation of this session.", user.username)
+
+
+def _session_for_request(request: Request, user: User, db: DbSession) -> Session:
+    raw = request.cookies.get(COOKIE_NAME)
+    claims = read_session_token(raw) if raw else None
+    if claims is None or claims.user_id != user.id:
+        raise error("unauthenticated", "Sign in first.", status.HTTP_401_UNAUTHORIZED)
+    session = db.get(Session, claims.session_id)
+    if session is None or session.revoked or session.user_id != user.id:
+        raise error("unauthenticated", "Sign in first.", status.HTTP_401_UNAUTHORIZED)
+    return session
+
+
+def _clear_step_ups(db: DbSession, user_id: int) -> None:
+    for session in db.scalars(select(Session).where(Session.user_id == user_id, Session.step_up_at.is_not(None))):
+        session.step_up_at = None
+
+
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, summary="Sign out of this browser")
 def logout(request: Request, response: Response, db: DbSession) -> None:
-    from ..security import read_session_token
-
     raw = request.cookies.get(COOKIE_NAME)
     claims = read_session_token(raw) if raw else None
     if claims is not None:
         session = db.get(Session, claims.session_id)
         if session is not None:
             session.revoked = True
+            session.step_up_at = None
             db.commit()
             logger.info("A browser session was signed out.")
             if session.kind == "home":
@@ -317,6 +415,7 @@ def change_password(body: PasswordBody, user: PasswordUser, db: DbSession) -> No
         raise error("bad_credentials", "The current password is wrong.", status.HTTP_403_FORBIDDEN)
     user.password_hash = hash_password(body.new_password)
     user.password_changed_ms = now_ms()
+    _clear_step_ups(db, user.id)
     db.commit()
     # Worth a line of its own: it ends every other session and every API token
     # of the account, which is what somebody reads this log to find out.
@@ -335,6 +434,7 @@ def revoke_session(session_id: int, user: CurrentUser, db: DbSession) -> None:
     if session is None or session.user_id != user.id:
         raise error("not_found", "There is no such session.", status.HTTP_404_NOT_FOUND)
     session.revoked = True
+    session.step_up_at = None
     db.commit()
     logger.info("%s signed another of their browser sessions out.", user.username)
 
@@ -451,6 +551,8 @@ def two_factor_disable(body: TwoFactorOff, user: PasswordUser, db: DbSession) ->
             status.HTTP_409_CONFLICT,
         )
     two_factor.turn_off(db, user)
+    _clear_step_ups(db, user.id)
+    db.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -489,9 +591,13 @@ def reset_state(token: str, db: DbSession) -> dict:
 
 @router.post("/reset", status_code=status.HTTP_204_NO_CONTENT, summary="Set a new password with a reset link")
 def reset(body: ResetBody, db: DbSession) -> None:
+    user = password_reset.holder(db, body.token)
     if not password_reset.redeem(db, body.token, body.new_password):
         raise error(
             "bad_token",
             "That link is used up or too old. Ask for a new one.",
             status.HTTP_400_BAD_REQUEST,
         )
+    if user is not None:
+        _clear_step_ups(db, user.id)
+        db.commit()

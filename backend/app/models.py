@@ -23,8 +23,10 @@ from sqlalchemy import (
     Text,
     TypeDecorator,
     UniqueConstraint,
+    event,
+    select,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, object_session, relationship
 
 
 def utcnow() -> datetime:
@@ -143,8 +145,32 @@ class Session(Base):
     kind: Mapped[str] = mapped_column(String(20), default="password")
     #: Where it was opened from, for the list an administrator reads.
     address: Mapped[str] = mapped_column(String(64), default="")
+    #: When this session last proved its password (and second factor when set)
+    #: for a control action. Null means it has never stepped up; five minutes
+    #: later it counts as not fresh again (``security.step_up_is_fresh``).
+    step_up_at: Mapped[datetime | None] = mapped_column(Utc(), nullable=True)
 
     user: Mapped[User] = relationship(back_populates="sessions")
+
+
+@event.listens_for(User.password_changed_ms, "set")
+def _clear_step_up_when_password_changes(target: User, value: int, oldvalue: int, initiator: Any) -> None:
+    """A changed password ends every step-up of that account, whoever changed it.
+
+    ⚠️ Passwords are also set outside the auth router (an administrator setting
+    one in ``routers/users.py``, and a reset link in ``services/password_reset``).
+    A listener on the column covers every one of those paths at once, so an old
+    confirmation cannot outlive the password it was given with.
+    """
+    if target.id is None or value == oldvalue:
+        return
+    db = object_session(target)
+    if db is None:
+        return
+    with db.no_autoflush:
+        rows = list(db.scalars(select(Session).where(Session.user_id == target.id, Session.step_up_at.is_not(None))))
+    for row in rows:
+        row.step_up_at = None
 
 
 class RecoveryCode(Base):
@@ -991,6 +1017,44 @@ class ActionLog(Base):
     ok: Mapped[bool] = mapped_column(Boolean, default=True)
     message: Mapped[str] = mapped_column(String(400), default="")
     created_at: Mapped[datetime] = mapped_column(Utc(), default=utcnow)
+
+
+class ActionJob(Base):
+    """One infrastructure mutation, from the request that asked for it to its outcome.
+
+    ⚠️ Durable across a restart. A job that was queued or running when the
+    process stopped becomes ``interrupted`` and is never started again by the
+    service: running an update or a backup twice is worse than saying plainly
+    that nobody knows whether it finished. ``idempotency_key`` is unique per
+    account, so a repeated submit returns the earlier job instead of making a
+    second one.
+    """
+
+    __tablename__ = "action_jobs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="ux_action_jobs_user_idempotency"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    actor: Mapped[str] = mapped_column(String(120), default="")
+    integration_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    action: Mapped[str] = mapped_column(String(80), default="")
+    target: Mapped[str] = mapped_column(String(600), default="")
+    risk: Mapped[str] = mapped_column(String(20), default="")
+    state: Mapped[str] = mapped_column(String(20), default="queued", index=True)
+    #: The service's own handle, e.g. a Proxmox UPID or an Unraid task id.
+    remote_task_id: Mapped[str] = mapped_column(String(300), default="")
+    message: Mapped[str] = mapped_column(String(400), default="")
+    #: Bounded, secret-redacted tail of the output (``services/action_jobs.py``).
+    log_excerpt: Mapped[str] = mapped_column(Text, default="")
+    error_code: Mapped[str] = mapped_column(String(80), default="")
+    idempotency_key: Mapped[str] = mapped_column(String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(Utc(), default=utcnow)
+    started_at: Mapped[datetime | None] = mapped_column(Utc(), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(Utc(), nullable=True)
 
 
 class Asset(Base):

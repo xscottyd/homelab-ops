@@ -23,6 +23,8 @@ from .config import get_settings
 ALGORITHM = "HS256"
 _BCRYPT_MAX_BYTES = 72
 UNUSABLE_PASSWORD = "!no-password-set"
+#: How long a confirmed identity lasts for a control action.
+STEP_UP_SECONDS = 300
 
 
 def _signing_key() -> bytes:
@@ -88,6 +90,24 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 def has_usable_password(password_hash: str) -> bool:
     return password_hash != UNUSABLE_PASSWORD
+
+
+def step_up_is_fresh(session: Any, now: datetime | None = None) -> bool:
+    """Whether this session confirmed its identity for a control action within five minutes.
+
+    ``session`` only needs a ``step_up_at`` attribute (a model row or a stand-in).
+    A missing value counts as not fresh, and so does a moment in the future.
+    """
+    stepped = getattr(session, "step_up_at", None)
+    if stepped is None:
+        return False
+    if stepped.tzinfo is None:
+        stepped = stepped.replace(tzinfo=UTC)
+    moment = now if now is not None else datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    age = (moment - stepped).total_seconds()
+    return 0 <= age <= STEP_UP_SECONDS
 
 
 def now_ms() -> int:

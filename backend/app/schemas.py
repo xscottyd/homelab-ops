@@ -263,6 +263,34 @@ class SecondStepBody(BaseModel):
     recovery_code: str = Field(default="", max_length=40)
 
 
+class StepUpBody(BaseModel):
+    """Proving who you are again before a control action: password, and a code when a factor is on."""
+
+    password: str = Field(min_length=1, max_length=200)
+    code: str = Field(default="", max_length=40)
+    recovery_code: str = Field(default="", max_length=40)
+
+
+class ActionJobPublic(BaseModel):
+    """The job as a browser is allowed to see it; the log excerpt is already redacted."""
+
+    id: int
+    user_id: int | None
+    actor: str
+    integration_id: int | None
+    action: str
+    target: str
+    risk: str
+    state: str
+    remote_task_id: str
+    message: str
+    log_excerpt: str
+    error_code: str
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+
+
 class TwoFactorConfirm(BaseModel):
     code: str = Field(max_length=12)
 
