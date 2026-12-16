@@ -1,0 +1,7 @@
+{
+  "Version": "27.1.0",
+  "ApiVersion": "1.47",
+  "MinAPIVersion": "1.24",
+  "Os": "linux",
+  "Arch": "amd64"
+}

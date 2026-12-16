@@ -1,0 +1,10 @@
+{
+  "Descriptor": {
+    "MediaType": "application/vnd.oci.image.index.v1+json",
+    "Digest": "sha256:2222000000000000000000000000000000000000000000000000000000000000",
+    "Size": 1250
+  },
+  "Platforms": [
+    {"architecture": "amd64", "os": "linux"}
+  ]
+}

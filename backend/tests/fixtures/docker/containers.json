@@ -1,0 +1,62 @@
+[
+  {
+    "Id": "1111111111111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "Names": ["/radarr"],
+    "Image": "lscr.io/linuxserver/radarr:latest",
+    "ImageID": "sha256:aaaa000000000000000000000000000000000000000000000000000000000000",
+    "State": "running",
+    "Status": "Up 6 days (healthy)",
+    "Labels": {},
+    "Ports": [{"PrivatePort": 7878, "PublicPort": 7878, "Type": "tcp"}]
+  },
+  {
+    "Id": "2222222222222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "Names": ["/sonarr"],
+    "Image": "lscr.io/linuxserver/sonarr:latest",
+    "ImageID": "sha256:bbbb000000000000000000000000000000000000000000000000000000000000",
+    "State": "running",
+    "Status": "Up 2 hours (unhealthy)",
+    "Labels": {},
+    "Ports": [{"PrivatePort": 8989, "PublicPort": 8989, "Type": "tcp"}]
+  },
+  {
+    "Id": "3333333333333333bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "Names": ["/sonarr-4k"],
+    "Image": "lscr.io/linuxserver/sonarr:latest",
+    "ImageID": "sha256:bbbb000000000000000000000000000000000000000000000000000000000000",
+    "State": "running",
+    "Status": "Up 2 hours (healthy)",
+    "Labels": {},
+    "Ports": []
+  },
+  {
+    "Id": "4444444444444444cccccccccccccccccccccccccccccccccccccccccccccccc",
+    "Names": ["/jellyfin"],
+    "Image": "ghcr.io/example/jellyfin:latest",
+    "ImageID": "sha256:cccc000000000000000000000000000000000000000000000000000000000000",
+    "State": "running",
+    "Status": "Up 1 hour (health: starting)",
+    "Labels": {},
+    "Ports": [{"PrivatePort": 8096, "PublicPort": 8096, "Type": "tcp"}]
+  },
+  {
+    "Id": "5555555555555555dddddddddddddddddddddddddddddddddddddddddddddddd",
+    "Names": ["/postgres"],
+    "Image": "docker.io/library/postgres:16",
+    "ImageID": "sha256:dddd000000000000000000000000000000000000000000000000000000000000",
+    "State": "running",
+    "Status": "Up 3 days",
+    "Labels": {},
+    "Ports": [{"PrivatePort": 5432, "PublicPort": 5432, "Type": "tcp"}]
+  },
+  {
+    "Id": "6666666666666666eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "Names": ["/sabnzbd"],
+    "Image": "lscr.io/linuxserver/sabnzbd:latest",
+    "ImageID": "sha256:eeee000000000000000000000000000000000000000000000000000000000000",
+    "State": "exited",
+    "Status": "Exited (1) 4 minutes ago",
+    "Labels": {},
+    "Ports": []
+  }
+]

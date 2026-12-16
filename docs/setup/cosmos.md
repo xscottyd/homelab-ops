@@ -153,6 +153,20 @@ never written into markdown or this repository:
   access control. Do not enter this address for anything except the dashboard
   LXC integration.
 
+The Docker inventory reads `/containers/json`, `/images/json` and `/version`
+from that engine. For each unique container image reference it asks the engine's
+`/distribution/{image}/json` endpoint (an anonymous registry query, capped in
+concurrency and count) and compares the returned digest with the local
+`RepoDigests` from `/images/json` to derive **update available**. Health comes
+from the `Status` text (`(healthy)`, `(unhealthy)`, `(health: starting)`); a
+container without a health check has no health value. Restart count is not read
+because it is only in `/containers/{id}/json`, which would cost one inspect
+request per container. If the socket proxy blocks `/distribution`, the registry
+needs credentials, or the answer has no digest, update state is reported as
+unknown, never as up to date. The proxy's read profile already allows
+`IMAGES=1` and `VERSION=1`; confirm `/distribution` is permitted before
+expecting update status over the proxy.
+
 The connection should show Cosmos guest metrics and container state. Keep
 Unraid's VM state card separate: a running VM can still have an unhealthy
 guest, and Glances/Docker errors must surface as errors rather than zeroes.

@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import re
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -36,6 +36,11 @@ from .base import (
 
 DEFAULT_HOST = "unix:///var/run/docker.sock"
 STATS_PARALLEL = 8
+#: Registry digest lookups are anonymous queries to the engine's distribution
+#: endpoint: few at once, and a hard ceiling so a host with hundreds of images
+#: cannot turn one widget refresh into a registry sweep.
+UPDATE_PARALLEL = 4
+UPDATE_IMAGES_LIMIT = 32
 
 CONTAINER_ACTIONS = {
     "start": Action(id="start", label="Start", icon="play"),
@@ -100,6 +105,29 @@ async def engine_post(config: dict[str, Any], ctx: Context, path: str) -> None:
         raise AdapterError(detail or f"The Docker engine answered with HTTP {response.status_code}.", code="action_failed")
 
 
+async def registry_digest(config: dict[str, Any], ctx: Context, reference: str) -> str | None:
+    """The registry's digest for an image reference, or None when it cannot be known.
+
+    Uses the engine's own anonymous distribution query: no registry credentials
+    are sent. A 404/500, a refused/blocked route or an answer without a digest
+    all mean unknown, never "up to date".
+    """
+    path = f"/distribution/{quote(reference, safe='/:@')}/json"
+    try:
+        answer = await engine_get(config, ctx, path)
+    except (AdapterError, ValueError):
+        return None
+    if not isinstance(answer, dict):
+        return None
+    descriptor = answer.get("Descriptor")
+    digest = descriptor.get("Digest") if isinstance(descriptor, dict) else None
+    if not isinstance(digest, str) or not digest.strip():
+        digest = answer.get("Digest") or answer.get("digest")
+    if isinstance(digest, str) and digest.strip():
+        return digest.strip()
+    return None
+
+
 def log_lines(raw: bytes, tty: bool) -> list[str]:
     """Docker's log as lines, with the time cut to the clock.
 
@@ -132,6 +160,82 @@ def container_thing(entry: dict[str, Any]) -> dict[str, Any]:
 def container_name(entry: dict[str, Any]) -> str:
     names = entry.get("Names") or []
     return names[0].lstrip("/") if names else entry.get("Id", "")[:12]
+
+
+def container_health(entry: dict[str, Any]) -> str | None:
+    """The health check the engine put in the status text, or None.
+
+    ``/containers/json`` carries the health state only inside ``Status``
+    ("Up 2 hours (healthy)", "(unhealthy)", "(health: starting)"). A container
+    without a health check has no marker and is honestly ``None``, not healthy.
+    """
+    status = str(entry.get("Status") or "")
+    match = re.search(r"\((healthy|unhealthy)\)", status)
+    if match:
+        return match.group(1)
+    if re.search(r"\(health:\s*starting\)", status):
+        return "starting"
+    return None
+
+
+def _image_repo(reference: str) -> str:
+    """The repository part of an image reference, without tag or digest."""
+    name = reference.split("@", 1)[0]
+    head, sep, tail = name.rpartition("/")
+    if ":" in tail:
+        tail = tail.split(":", 1)[0]
+        name = f"{head}/{tail}" if sep else tail
+    return name
+
+
+def _repo_key(repository: str) -> str:
+    for prefix in ("docker.io/library/", "index.docker.io/library/", "registry-1.docker.io/library/"):
+        if repository.startswith(prefix):
+            return repository[len(prefix):]
+    return repository
+
+
+def local_image_digests(images: list[Any], reference: str, image_id: str | None = None) -> set[str]:
+    """The digests the engine has locally for this image reference.
+
+    Matches the container's image id when it has one, and the repository and tag
+    in ``RepoTags`` otherwise. A locally built image has no ``RepoDigests`` at
+    all, which is an empty set, not a claim that anything is up to date.
+    """
+    if not reference:
+        return set()
+    if "@" in reference:
+        digest = reference.split("@", 1)[1].strip()
+        if digest:
+            return {digest}
+    repo = _repo_key(_image_repo(reference))
+    matching: list[dict[str, Any]] = []
+    for image in images:
+        if not isinstance(image, dict):
+            continue
+        if image_id and image.get("Id") == image_id:
+            matching.append(image)
+        elif reference in (image.get("RepoTags") or []):
+            matching.append(image)
+    digests: set[str] = set()
+    for image in matching:
+        for entry in image.get("RepoDigests") or []:
+            if not isinstance(entry, str) or "@" not in entry:
+                continue
+            name, _, digest = entry.partition("@")
+            if digest and _repo_key(name) == repo:
+                digests.add(digest)
+    return digests
+
+
+def engine_version_fact(version: dict[str, Any]) -> dict[str, str] | None:
+    """The engine Version and API version as one secondary fact, when present."""
+    engine = str(version.get("Version") or "").strip()
+    if not engine:
+        return None
+    api = str(version.get("ApiVersion") or "").strip()
+    value = f"{engine} · API {api}" if api else engine
+    return {"label": "Version", "value": value}
 
 
 def cpu_percent(stats: dict[str, Any]) -> float | None:
@@ -234,6 +338,52 @@ class DockerAdapter(Adapter):
     async def list_containers(self, config: dict[str, Any], ctx: Context) -> list[dict[str, Any]]:
         return await engine_get(config, ctx, "/containers/json", params={"all": 1})
 
+    async def _engine_version(self, config: dict[str, Any], ctx: Context) -> dict[str, Any]:
+        try:
+            version = await engine_get(config, ctx, "/version")
+        except AdapterError:
+            return {}
+        return version if isinstance(version, dict) else {}
+
+    async def _updates(self, config: dict[str, Any], ctx: Context,
+                       containers: list[dict[str, Any]]) -> dict[str, bool | None]:
+        """update_available per unique container image reference.
+
+        One ``/images/json`` read plus one bounded, deduplicated, concurrency-
+        capped registry query per unique image reference. Unknown stays None.
+        """
+        image_ids: dict[str, str] = {}
+        for entry in containers:
+            reference = str(entry.get("Image") or "")
+            if reference and reference not in image_ids:
+                image_ids[reference] = str(entry.get("ImageID") or "")
+        references = sorted(image_ids)
+        if not references:
+            return {}
+        try:
+            images = await engine_get(config, ctx, "/images/json")
+        except AdapterError:
+            images = []
+        if not isinstance(images, list):
+            images = []
+        result: dict[str, bool | None] = {reference: None for reference in references}
+        semaphore = asyncio.Semaphore(UPDATE_PARALLEL)
+
+        async def one(reference: str) -> tuple[str, bool | None]:
+            local = local_image_digests(images, reference, image_ids.get(reference) or None)
+            if not local:
+                return reference, None
+            async with semaphore:
+                remote = await registry_digest(config, ctx, reference)
+            if not remote:
+                return reference, None
+            return reference, remote not in local
+
+        checked = references[:UPDATE_IMAGES_LIMIT]
+        for reference, available in await asyncio.gather(*(one(ref) for ref in checked)):
+            result[reference] = available
+        return result
+
     async def fetch(self, widget_kind: str, config: dict[str, Any], options: dict[str, Any], ctx: Context) -> WidgetData:
         if widget_kind == "logs":
             return WidgetData(meta={"container": options.get("container") or "", "lines": int(options.get("lines") or 200)})
@@ -243,11 +393,21 @@ class DockerAdapter(Adapter):
         running = [c for c in containers if c.get("State") == "running"]
         if widget_kind == "summary":
             stopped = len(containers) - len(running)
+            version = await self._engine_version(config, ctx)
+            secondary = [{"label": "Stopped", "value": stopped}]
+            fact = engine_version_fact(version)
+            if fact:
+                secondary.append(fact)
+            meta: dict[str, Any] = {"ring": ring_of(("Running", len(running)), ("Stopped", stopped))}
+            if str(version.get("Version") or "").strip():
+                meta["engine_version"] = str(version["Version"]).strip()
+            if str(version.get("ApiVersion") or "").strip():
+                meta["api_version"] = str(version["ApiVersion"]).strip()
             return WidgetData(
                 status="warn" if stopped else "ok",
                 primary={"label": "Running", "value": len(running), "unit": f"/ {len(containers)}"},
-                secondary=[{"label": "Stopped", "value": stopped}],
-                meta={"ring": ring_of(("Running", len(running)), ("Stopped", stopped))},
+                secondary=secondary,
+                meta=meta,
                 metrics={"running": float(len(running))},
             )
         stats = await self._stats(config, ctx, running) if (widget_kind == "load" or options.get("stats", True)) else {}
@@ -266,6 +426,7 @@ class DockerAdapter(Adapter):
                 meta={"cpu_unit": "%", "memory_unit": "MB"},
             )
         needle = str(options.get("filter") or "").lower()
+        updates = await self._updates(config, ctx, containers)
         items = []
         for entry in sorted(containers, key=container_name):
             name = container_name(entry)
@@ -274,14 +435,29 @@ class DockerAdapter(Adapter):
             state = entry.get("State", "unknown")
             if state != "running" and not options.get("show_stopped", True):
                 continue
+            health = container_health(entry)
+            image = str(entry.get("Image") or "")
+            update_available = updates.get(image)
+            if state == "running":
+                if health == "unhealthy" or update_available is True:
+                    item_status = "warn"
+                elif health == "starting":
+                    item_status = "unknown"
+                else:
+                    item_status = "ok"
+            else:
+                item_status = "warn" if state in ("paused", "restarting") else "bad"
             item: dict[str, Any] = {
                 "id": entry.get("Id", "")[:12],
                 "title": name,
                 "subtitle": entry.get("Status", ""),
-                "image": entry.get("Image", ""),
+                "image": image,
+                "image_id": str(entry.get("ImageID") or ""),
+                "health": health,
+                "update_available": update_available,
                 # The logo stands where the dot was; the dot moves onto its corner.
                 **icons.logo_fields(entry.get("Image", ""), name, entry.get("Labels")),
-                "status": {"running": "ok", "paused": "warn", "restarting": "warn"}.get(state, "bad"),
+                "status": item_status,
                 "state": state,
                 "actions": self._actions_for(state, entry.get("Id", "")),
             }
@@ -430,6 +606,8 @@ class DockerAdapter(Adapter):
             return WidgetData(meta={"container": options.get("container") or "radarr", "lines": 200})
         items = []
         running = 0
+        unhealthy = {"jellyfin": "unhealthy", "pihole": "starting"}
+        updates = {"sonarr", "traefik"}
         for index, name in enumerate(names):
             down = name == "sabnzbd" and fake.flicker("sab-down", tick, 0.6)
             state = "exited" if down else "running"
@@ -437,9 +615,28 @@ class DockerAdapter(Adapter):
             mem = fake.walk(f"mem-{name}", tick, 60, 900) * 1024 * 1024
             if state == "running":
                 running += 1
+                health: str | None = unhealthy.get(name, "healthy")
+                update_available: bool | None = name in updates
+            else:
+                health = None
+                update_available = None
+            if state != "running":
+                item_status = "bad"
+                subtitle = "Exited (1) 4 minutes ago"
+            elif health == "unhealthy" or update_available is True:
+                item_status = "warn"
+                subtitle = f"Up 3 days ({health})"
+            elif health == "starting":
+                item_status = "unknown"
+                subtitle = f"Up 3 days ({health})"
+            else:
+                item_status = "ok"
+                subtitle = f"Up 3 days ({health})"
             items.append({
-                "id": f"{index:012x}", "title": name, "subtitle": "Up 3 days" if state == "running" else "Exited (1) 4 minutes ago",
-                "image": f"ghcr.io/example/{name}:latest", "status": "ok" if state == "running" else "bad", "state": state,
+                "id": f"{index:012x}", "title": name, "subtitle": subtitle,
+                "image": f"ghcr.io/example/{name}:latest", "image_id": f"sha256:{index:064x}",
+                "health": health, "update_available": update_available,
+                "status": item_status, "state": state,
                 # The demo names are all known logos; no index is asked for them.
                 "icon": {"pihole": "pi-hole"}.get(name, name), "icon_dot": True,
                 "cpu": cpu if state == "running" else None, "memory": human_bytes(mem) if state == "running" else "",
@@ -448,11 +645,14 @@ class DockerAdapter(Adapter):
                 "actions": self._actions_for(state, f"{index:012x}"),
             })
         if widget_kind == "summary":
+            stopped = len(names) - running
             return WidgetData(
-                status="warn" if running < len(names) else "ok",
+                status="warn" if stopped else "ok",
                 primary={"label": "Running", "value": running, "unit": f"/ {len(names)}"},
-                secondary=[{"label": "Stopped", "value": len(names) - running}],
-                meta={"ring": ring_of(("Running", running), ("Stopped", len(names) - running))},
+                secondary=[{"label": "Stopped", "value": stopped},
+                           {"label": "Version", "value": "27.1.0 · API 1.47"}],
+                meta={"ring": ring_of(("Running", running), ("Stopped", stopped)),
+                      "engine_version": "27.1.0", "api_version": "1.47"},
                 metrics={"running": float(running)},
             )
         if widget_kind == "load":
