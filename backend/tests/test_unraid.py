@@ -18,7 +18,7 @@ import pytest
 import respx
 
 from app.adapters import get_adapter
-from app.adapters.base import AdapterError, Context
+from app.adapters.base import AdapterError, Context, shape_for_display
 from app.adapters.unraid import UnraidAdapter
 from app.services import unraid_open_files
 
@@ -81,6 +81,39 @@ async def test_every_card_reads_what_it_shows(ctx: Context) -> None:
     guests = await unraid.fetch("guests", CONFIG, {}, ctx)
     assert guests.primary == {"label": "Containers running", "value": 1, "unit": "/ 2"}
     assert guests.secondary == [{"label": "VMs", "value": "1 / 2"}]
+
+
+@respx.mock
+async def test_the_array_can_be_drawn_as_capacity_bars(ctx: Context) -> None:
+    answer = {
+        "data": {
+            "array": {
+                "state": "STARTED",
+                "capacity": {"kilobytes": {"used": "750", "total": "1000", "free": "250"}},
+                "parities": [],
+                "disks": [
+                    {"name": "disk1", "status": "DISK_OK", "temp": 35, "fsSize": 1000, "fsUsed": 880},
+                    {"name": "disk2", "status": "DISK_OK", "temp": 38, "fsSize": 1000, "fsUsed": 640},
+                    {"name": "disk3", "status": "DISK_OK", "temp": 37},
+                ],
+            }
+        }
+    }
+    respx.post(f"{URL}/graphql").mock(return_value=httpx.Response(200, json=answer))
+    unraid = get_adapter("unraid")
+
+    raw = await unraid.fetch("array", CONFIG, {}, ctx)
+    assert [(item["title"], item["value"], item.get("progress"), item.get("unit")) for item in raw.items] == [
+        ("disk1", 88.0, 88.0, "%"),
+        ("disk2", 64.0, 64.0, "%"),
+        # No size reported: no share, and never 100 percent invented for it.
+        ("disk3", None, None, ""),
+    ]
+    assert raw.items[0]["display"] == "35 °C"
+
+    shaped = shape_for_display(raw, unraid, "array", {"view": "bars"})
+    assert shaped.meta["renderer"] == "bars"
+    assert [item["title"] for item in shaped.items] == ["disk1", "disk2", "disk3"]
 
 
 @respx.mock

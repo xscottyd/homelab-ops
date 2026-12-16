@@ -179,6 +179,7 @@ class HomeAssistantAdapter(Adapter):
             renderer="list",
             default_size=(3, 3),
             refresh_seconds=30,
+            tiles=True,
             options=(Field("entity_ids", "Entity IDs", type="textarea", required=True, help="One per line.", placeholder="light.kitchen\nswitch.garden_pump\nsensor.energy_today"),),
         ),
         WidgetType(

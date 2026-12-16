@@ -177,6 +177,19 @@ describe('renderers', () => {
     expect(screen.getByRole('button', { name: /Approve|Freigeben/ }).closest('span')?.className).not.toContain('opacity-0')
   })
 
+  it('draws a list as tiles when its view asks for them', () => {
+    const view = { ...DEMO_VIEWS[0], id: 14, renderer: 'list' } as WidgetView
+    const data = {
+      status: 'ok',
+      items: [{ title: 'Kitchen', value: 21.5, unit: '°C', status: 'ok' }],
+      meta: { renderer: 'tiles' },
+    } as unknown as WidgetData
+    const { container } = render(<>{renderWidget({ widget: view, data })}</>)
+    expect(screen.getByTestId('tiles-grid')).toBeInTheDocument()
+    expect(container.querySelectorAll('[data-testid="tile"]')).toHaveLength(1)
+    expect(screen.getByText('Kitchen')).toBeInTheDocument()
+  })
+
   it('marks a failed widget with its error', () => {
     const view = DEMO_VIEWS[3]
     render(<WidgetCard widget={view} data={{ status: 'unknown', error: 'The service could not be reached.' }} />)

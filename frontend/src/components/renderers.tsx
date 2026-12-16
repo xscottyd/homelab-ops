@@ -58,6 +58,7 @@ import { SearchCard } from './SearchCard'
 import { WolCard } from './WolCard'
 import { NoteEditor, saveNote } from './NoteEditor'
 import { Rolled } from './Rolled'
+import { TilesCard } from './TilesCard'
 import { LucideByName, ServiceIcon } from './ServiceIcon'
 import { Sparkline } from './Sparkline'
 import type { Air, Hourly } from './WeatherExtras'
@@ -171,6 +172,7 @@ const RENDERERS: Record<string, ComponentType<RenderProps>> = {
   gauge: GaugeCard,
   stats: StatsCard,
   list: ListCard,
+  tiles: TilesCard,
   nowplaying: NowPlayingCard,
   calendar: CalendarCard,
   text: TextCard,

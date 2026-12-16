@@ -229,9 +229,9 @@ class UnraidAdapter(Adapter):
     )
     widgets = (
         WidgetType(kind="system", label="System", description="CPU, memory, array usage and uptime.", renderer="stats", default_size=(4, 2), refresh_seconds=20, metrics=("cpu", "memory")),
-        WidgetType(kind="array", label="Array disks", description="Every array disk with usage, temperature and status.", renderer="list", default_size=(3, 3), refresh_seconds=120),
-        WidgetType(kind="docker", label="Containers", description="Running and stopped containers of the environment.", renderer="list", default_size=(3, 3), min_size=(2, 2), refresh_seconds=30, metrics=("running",)),
-        WidgetType(kind="vms", label="Virtual machines", description="Running and stopped containers and VMs.", renderer="list", default_size=(3, 2), min_size=(2, 2), refresh_seconds=30, metrics=("running",)),
+        WidgetType(kind="array", label="Array disks", description="Every array disk with usage, temperature and status.", renderer="list", default_size=(3, 3), refresh_seconds=120, bars=True),
+        WidgetType(kind="docker", label="Containers", description="Running and stopped containers of the environment.", renderer="list", default_size=(3, 3), min_size=(2, 2), refresh_seconds=30, metrics=("running",), tiles=True),
+        WidgetType(kind="vms", label="Virtual machines", description="Running and stopped containers and VMs.", renderer="list", default_size=(3, 2), min_size=(2, 2), refresh_seconds=30, metrics=("running",), tiles=True),
         WidgetType(kind="guests", label="Containers and VMs", description="Running and stopped containers and VMs.", renderer="value", default_size=(2, 2), min_size=(1, 1), refresh_seconds=30, metrics=("running",)),
         WidgetType(kind="open_files", label="Open files", description="Open files under /mnt/user on the Unraid host; owner/admin only, never on a shared or kiosk board.", renderer="list", default_size=(4, 3), min_size=(2, 2), refresh_seconds=60),
     )
@@ -380,7 +380,15 @@ class UnraidAdapter(Adapter):
             items = []
             for disk in list(array.get("parities") or []) + list(array.get("disks") or []):
                 used = percent(float(disk.get("fsUsed") or 0), float(disk.get("fsSize") or 0)) if disk.get("fsSize") else None
-                item = {"title": disk.get("name", "?"), "subtitle": str(disk.get("status", "")), "value": f"{disk.get('temp', '?')} °C", "status": "ok" if str(disk.get("status", "")).upper().startswith("DISK_OK") else "warn"}
+                item = {
+                    "title": disk.get("name", "?"),
+                    "subtitle": str(disk.get("status", "")),
+                    # The temperature stays what the list shows; the usage share is the number the bars draw.
+                    "display": f"{disk.get('temp', '?')} °C",
+                    "value": used,
+                    "unit": "%" if used is not None else "",
+                    "status": "ok" if str(disk.get("status", "")).upper().startswith("DISK_OK") else "warn",
+                }
                 if used is not None:
                     item["progress"] = used
                 items.append(item)
@@ -517,7 +525,18 @@ class UnraidAdapter(Adapter):
                               secondary=[{"label": "Memory", "value": memory, "unit": "%", "metric": "memory"}, {"label": "Array", "value": 71.3, "unit": "%"}, {"label": "Since", "value": "2026-07-19"}],
                               metrics={"cpu": cpu, "memory": memory})
         if widget_kind == "array":
-            return WidgetData(items=[{"title": n, "subtitle": "DISK_OK", "value": f"{int(fake.walk(n, tick, 33, 40, period=900))} °C", "status": "ok", "progress": p} for n, p in [("parity", 0), ("disk1", 88), ("disk2", 64), ("disk3", 41), ("cache", 55)]])
+            return WidgetData(items=[
+                {
+                    "title": n,
+                    "subtitle": "DISK_OK",
+                    "display": f"{int(fake.walk(n, tick, 33, 40, period=900))} °C",
+                    "value": p,
+                    "unit": "%",
+                    "status": "ok",
+                    "progress": p,
+                }
+                for n, p in [("parity", 0), ("disk1", 88), ("disk2", 64), ("disk3", 41), ("cache", 55)]
+            ])
         if widget_kind == "docker":
             sample = (("example-running", "RUNNING"), ("example-stopped", "EXITED"))
             items = []

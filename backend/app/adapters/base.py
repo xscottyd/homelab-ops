@@ -121,6 +121,8 @@ RENDERER_MIN: dict[str, tuple[int, int]] = {
     # Digits and nothing else; one row holds them.
     "segments": (2, 1),
     "list": (2, 2),
+    # A grid of small tiles: two by two holds four of them, and more fit as the card grows.
+    "tiles": (2, 2),
     # A checklist: the title with its progress, then rows a finger can hit.
     "checklist": (2, 2),
     # One row holds the sentence ("3 things need attention"); the rows come with the height.
@@ -245,6 +247,10 @@ class WidgetType:
     #: GitHub issues whose values are "1 h". The guard
     #: ``test_bars_are_offered_where_they_can_be_drawn`` holds both directions.
     bars: bool = False
+    #: Whether a list can be drawn as a grid of small tiles. Declared, like
+    #: bars and the ring: not every row makes a tile, and the choice is only
+    #: offered where the adapter asked for it.
+    tiles: bool = False
     #: Whether a pair of metrics named like in and out (``down`` and ``up``)
     #: really is traffic. False where the pair counts things: Gatus's ``up`` and
     #: ``down`` are endpoints, and a mirror of those would be nonsense.
@@ -285,6 +291,8 @@ class WidgetType:
             extra += ((PLAIN_NUMBER_VIEW, "The number"),)
         if self.renderer == "list" and self.bars:
             extra += (("bars", "Bars"),)
+        if self.renderer == "list" and self.tiles:
+            extra += (("tiles", "Tiles"),)
         if self.ring:
             extra += (("ring", "A ring"),)
         # ⚠️ Every card whose big number is a measured number can be drawn as a
@@ -1026,6 +1034,18 @@ def as_bars(data: WidgetData, options: dict[str, Any]) -> WidgetData:
     return data
 
 
+def as_tiles(data: WidgetData, options: dict[str, Any]) -> WidgetData:
+    """Draw a list's rows as a grid of small tiles, when the card asked for it.
+
+    The rows stay exactly as the fetch wrote them: the tiles are a different
+    drawing of the same facts, not a different answer from the service.
+    """
+    if str(options.get("view") or "value") != "tiles":
+        return data
+    data.meta = {**(data.meta or {}), "renderer": "tiles"}
+    return data
+
+
 def as_chart(data: WidgetData, options: dict[str, Any]) -> WidgetData:
     """Draw the card's own history instead of its number, when asked.
 
@@ -1105,6 +1125,7 @@ def shape_for_display(data: WidgetData, adapter: Adapter, widget_kind: str, opti
     data = keep_items(data, options, remember_all=for_settings)
     data = pick_gauge_row(data, options)
     data = as_bars(data, options)
+    data = as_tiles(data, options)
     data = as_ring(data, options)
     data = as_chart(data, options)
     data = as_inout(data, options)

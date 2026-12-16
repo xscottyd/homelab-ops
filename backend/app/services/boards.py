@@ -252,7 +252,7 @@ def _drawn_as(widget: Widget, declared: str) -> str:
     view = str((widget.options or {}).get("view") or "")
     if view == "number":
         return "value"
-    return view if view in ("gauge", "value", "meter", "segments") else declared
+    return view if view in ("gauge", "value", "meter", "segments", "tiles") else declared
 
 
 def card_sizes(widget: Widget, columns: int = grid.BASE) -> tuple[list[int], list[int]]:
