@@ -95,7 +95,7 @@ export function DashboardPreferencesSheet({ open, slug, pages, preferences, onCl
       title={t('dashboard.title', { defaultValue: 'Pages and Overview layout' })}
       size="lg"
       footer={
-        <>
+        <div className="flex w-full flex-wrap items-center justify-end gap-2">
           <button type="button" className="btn mr-auto" onClick={() => change(resetPreferences(pages))} disabled={saving}>
             {t('dashboard.reset', { defaultValue: 'Reset defaults' })}
           </button>
@@ -105,7 +105,7 @@ export function DashboardPreferencesSheet({ open, slug, pages, preferences, onCl
           <button type="button" className="btn btn-accent" onClick={() => void save()} disabled={saving}>
             {saving ? t('dashboard.saving', { defaultValue: 'Saving…' }) : t('common.save')}
           </button>
-        </>
+        </div>
       }
     >
       <p className="text-sm text-muted mb-4">
@@ -168,7 +168,7 @@ export function DashboardPreferencesSheet({ open, slug, pages, preferences, onCl
               data-page-preference={pageId}
             >
               <div className="flex min-w-0 items-center gap-2">
-                <span className="hidden cursor-grab text-faint md:inline" aria-hidden="true"><GripVertical size={17} /></span>
+                <span className="hidden lg:inline cursor-grab text-faint" aria-hidden="true"><GripVertical size={17} /></span>
                 <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-sm">
                   <input type="checkbox" className="size-4 shrink-0 accent-[var(--nd-accent)]" checked={!hidden} onChange={(event) => hide(pageId, !event.target.checked)} />
                   <span className={`truncate ${hidden ? 'text-muted' : ''}`}>{page.name}</span>

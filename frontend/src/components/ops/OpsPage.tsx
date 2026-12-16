@@ -1,11 +1,35 @@
 import { LayoutDashboard, Settings2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { groupOpsWidgets, type OpsSlot } from '../../lib/opsSlots'
 import type { OverviewLayout } from '../../lib/dashboardPreferences'
+import { hiddenOnPhone } from '../../lib/phone'
 import type { Action, PageView, WidgetData, WidgetView } from '../../lib/types'
 import { WidgetCard } from '../WidgetCard'
+
+/** The breakpoint below which the board stacks its cards and leaves phone-only opt-outs out. */
+const PHONE = '(max-width: 699px)'
+
+/** Whether the Overview is drawn as the phone stack. */
+function usePhone(): boolean {
+  const [phone, setPhone] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(PHONE).matches : false,
+  )
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const query = window.matchMedia(PHONE)
+    const update = () => setPhone(query.matches)
+    update()
+    if (typeof query.addEventListener === 'function') query.addEventListener('change', update)
+    else query.addListener?.(update)
+    return () => {
+      if (typeof query.removeEventListener === 'function') query.removeEventListener('change', update)
+      else query.removeListener?.(update)
+    }
+  }, [])
+  return phone
+}
 
 interface OpsCardProps {
   widgets: WidgetView[]
@@ -76,16 +100,16 @@ function SignalLayout(props: OpsCardProps & { groups: ReturnType<typeof groupOps
     <>
       <Section {...props} slot="attention" title={labels.attention} widgets={groups.attention} />
       {kpis.length > 0 && (
-        <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" data-ops-slot="kpis" aria-label={labels.kpis}>
+        <section className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-4" data-ops-slot="kpis" aria-label={labels.kpis}>
           <Cards {...props} widgets={kpis} compact />
         </section>
       )}
-      <div className="grid min-w-0 gap-3 xl:grid-cols-12">
-        <Section {...props} slot="activity" title={labels.activity} widgets={groups.activity} className="xl:col-span-7" />
-        <Section {...props} slot="network" title={labels.network} widgets={groups.network} className="xl:col-span-5" />
-        <Section {...props} slot="spotlight" title={labels.spotlight} widgets={groups.spotlight} className="xl:col-span-5" />
-        <Section {...props} slot="systems" title={labels.systems} widgets={systems} className="xl:col-span-7" />
-        <Section {...props} slot="map" title={labels.map} widgets={groups.map} className="xl:col-span-12" />
+      <div className="grid min-w-0 gap-3 md:grid-cols-6 xl:grid-cols-12">
+        <Section {...props} slot="activity" title={labels.activity} widgets={groups.activity} className="md:col-span-4 xl:col-span-7" />
+        <Section {...props} slot="network" title={labels.network} widgets={groups.network} className="md:col-span-2 xl:col-span-5" />
+        <Section {...props} slot="spotlight" title={labels.spotlight} widgets={groups.spotlight} className="md:col-span-2 xl:col-span-5" />
+        <Section {...props} slot="systems" title={labels.systems} widgets={systems} className="md:col-span-4 xl:col-span-7" />
+        <Section {...props} slot="map" title={labels.map} widgets={groups.map} className="md:col-span-6 xl:col-span-12" />
       </div>
     </>
   )
@@ -95,20 +119,20 @@ function FocusLayout(props: OpsCardProps & { groups: ReturnType<typeof groupOpsW
   const { groups, labels } = props
   return (
     <>
-      <div className="grid min-w-0 gap-3 xl:grid-cols-12">
-        <Section {...props} slot="attention" title={labels.attention} widgets={groups.attention} className="xl:col-span-7" />
-        <Section {...props} slot="network" title={labels.network} widgets={groups.network} className="xl:col-span-5" />
-        <Section {...props} slot="map" title={labels.map} widgets={groups.map} className="xl:col-span-12" />
+      <div className="grid min-w-0 gap-3 md:grid-cols-6 xl:grid-cols-12">
+        <Section {...props} slot="attention" title={labels.attention} widgets={groups.attention} className="md:col-span-4 xl:col-span-7" />
+        <Section {...props} slot="network" title={labels.network} widgets={groups.network} className="md:col-span-2 xl:col-span-5" />
+        <Section {...props} slot="map" title={labels.map} widgets={groups.map} className="md:col-span-6 xl:col-span-12" />
       </div>
       {groups.kpis.length > 0 && (
-        <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" data-ops-slot="kpis" aria-label={labels.kpis}>
+        <section className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-4" data-ops-slot="kpis" aria-label={labels.kpis}>
           <Cards {...props} widgets={groups.kpis.slice(0, 4)} compact />
         </section>
       )}
-      <div className="grid min-w-0 gap-3 xl:grid-cols-2">
-        <Section {...props} slot="systems" title={labels.systems} widgets={[...groups.systems, ...groups.kpis.slice(4)]} />
-        <Section {...props} slot="activity" title={labels.activity} widgets={groups.activity} />
-        <Section {...props} slot="spotlight" title={labels.spotlight} widgets={groups.spotlight} />
+      <div className="grid min-w-0 gap-3 md:grid-cols-6 xl:grid-cols-2">
+        <Section {...props} slot="systems" title={labels.systems} widgets={[...groups.systems, ...groups.kpis.slice(4)]} className="md:col-span-3 xl:col-span-1" />
+        <Section {...props} slot="activity" title={labels.activity} widgets={groups.activity} className="md:col-span-3 xl:col-span-1" />
+        <Section {...props} slot="spotlight" title={labels.spotlight} widgets={groups.spotlight} className="md:col-span-6 xl:col-span-1" />
       </div>
     </>
   )
@@ -119,8 +143,8 @@ function MapLayout(props: OpsCardProps & { groups: ReturnType<typeof groupOpsWid
   const { groups, labels } = props
   return (
     <>
-      <div className="grid min-w-0 gap-3 xl:grid-cols-12">
-        <div className="min-w-0 xl:col-span-8">
+      <div className="grid min-w-0 gap-3 md:grid-cols-6 xl:grid-cols-12">
+        <div className="min-w-0 md:col-span-6 xl:col-span-8">
           {groups.map.length ? (
             <Section {...props} slot="map" title={labels.map} widgets={groups.map} />
           ) : (
@@ -130,18 +154,18 @@ function MapLayout(props: OpsCardProps & { groups: ReturnType<typeof groupOpsWid
             </section>
           )}
         </div>
-        <Section {...props} slot="attention" title={labels.attention} widgets={groups.attention} className="xl:col-span-4" />
+        <Section {...props} slot="attention" title={labels.attention} widgets={groups.attention} className="md:col-span-6 xl:col-span-4" />
       </div>
       {groups.kpis.length > 0 && (
-        <section className="grid grid-cols-2 gap-3 xl:grid-cols-4" data-ops-slot="kpis" aria-label={labels.kpis}>
+        <section className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-4" data-ops-slot="kpis" aria-label={labels.kpis}>
           <Cards {...props} widgets={groups.kpis.slice(0, 4)} compact />
         </section>
       )}
-      <div className="grid min-w-0 gap-3 xl:grid-cols-2">
-        <Section {...props} slot="systems" title={labels.systems} widgets={[...groups.systems, ...groups.kpis.slice(4)]} />
-        <Section {...props} slot="network" title={labels.network} widgets={groups.network} />
-        <Section {...props} slot="activity" title={labels.activity} widgets={groups.activity} />
-        <Section {...props} slot="spotlight" title={labels.spotlight} widgets={groups.spotlight} />
+      <div className="grid min-w-0 gap-3 md:grid-cols-6 xl:grid-cols-2">
+        <Section {...props} slot="systems" title={labels.systems} widgets={[...groups.systems, ...groups.kpis.slice(4)]} className="md:col-span-3 xl:col-span-1" />
+        <Section {...props} slot="network" title={labels.network} widgets={groups.network} className="md:col-span-3 xl:col-span-1" />
+        <Section {...props} slot="activity" title={labels.activity} widgets={groups.activity} className="md:col-span-3 xl:col-span-1" />
+        <Section {...props} slot="spotlight" title={labels.spotlight} widgets={groups.spotlight} className="md:col-span-3 xl:col-span-1" />
       </div>
     </>
   )
@@ -150,7 +174,12 @@ function MapLayout(props: OpsCardProps & { groups: ReturnType<typeof groupOpsWid
 /** The real Overview: three compositions over the board's live adapter data. */
 export function OpsPage({ page, layout, widgets, data, series, canAct, onAction, onRefresh, onOpenPreferences }: Props) {
   const { t } = useTranslation()
-  const groups = useMemo(() => groupOpsWidgets(widgets), [widgets])
+  const phone = usePhone()
+  const shown = useMemo(
+    () => (phone ? widgets.filter((widget) => !hiddenOnPhone(widget, data[String(widget.id)])) : widgets),
+    [phone, widgets, data],
+  )
+  const groups = useMemo(() => groupOpsWidgets(shown), [shown])
   const labels: Record<OpsSlot, string> = {
     attention: t('ops.attention', { defaultValue: 'Needs attention' }),
     kpis: t('ops.kpis', { defaultValue: 'Key signals' }),
@@ -160,7 +189,7 @@ export function OpsPage({ page, layout, widgets, data, series, canAct, onAction,
     systems: t('ops.systems', { defaultValue: 'System status' }),
     map: t('ops.map', { defaultValue: 'Infrastructure map' }),
   }
-  const shared = { widgets, data, series, canAct, onAction, onRefresh, groups, labels }
+  const shared = { widgets: shown, data, series, canAct, onAction, onRefresh, groups, labels }
   return (
     <div className="grid min-w-0 gap-4" data-ops-layout={layout}>
       <header className="flex flex-wrap items-end justify-between gap-3" data-no-picture>
@@ -169,13 +198,13 @@ export function OpsPage({ page, layout, widgets, data, series, canAct, onAction,
           <p className="mt-0.5 text-sm text-muted">{t('ops.subtitle', { defaultValue: 'Live signals from the widgets you choose.' })}</p>
         </div>
         {onOpenPreferences && (
-          <button type="button" className="btn min-h-11 md:min-h-9" onClick={onOpenPreferences}>
+          <button type="button" className="btn min-h-11 lg:min-h-9" onClick={onOpenPreferences}>
             <Settings2 size={15} aria-hidden="true" />
             {t('ops.manage', { defaultValue: 'Pages and layout' })}
           </button>
         )}
       </header>
-      {widgets.length === 0 ? (
+      {shown.length === 0 ? (
         <Empty title={t('ops.emptyTitle', { defaultValue: 'Build your live Overview' })} body={t('ops.emptyBody', { defaultValue: 'Use Edit board to add integrations and widgets. Each widget can choose its Overview region in its settings.' })} />
       ) : layout === 'focus' ? (
         <FocusLayout {...shared} />

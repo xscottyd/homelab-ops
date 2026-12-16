@@ -96,14 +96,14 @@ export function TopBar(props: Props) {
   }, [menu])
   return (
     <Bar>
-      <Link to={home} className="flex items-center gap-2 mr-1 min-w-0" aria-label={shownName(brand)}>
+      <Link to={home} className="flex min-h-11 min-w-11 items-center justify-center gap-2 mr-1 lg:min-h-8 lg:min-w-0" aria-label={shownName(brand)}>
         <BrandMark size={26} />
         <BrandName className="hidden lg:inline" />
       </Link>
       <span className="w-px h-5 bg-line-strong hidden lg:block" />
       <div className="relative" ref={menuRef}>
         {/* One line, cut short if need be: a long name wrapped to two and squeezed the bar (#40). */}
-        <button className="btn btn-flat px-2 gap-1 font-semibold whitespace-nowrap" onClick={() => setMenu((v) => !v)} aria-haspopup="menu" aria-expanded={menu}>
+        <button className="btn btn-flat px-2 gap-1 font-semibold whitespace-nowrap h-11 lg:h-8" onClick={() => setMenu((v) => !v)} aria-haspopup="menu" aria-expanded={menu}>
           <span className="truncate max-w-40">{disguise.free(boardName)}</span>
           <ChevronDown size={14} className="text-muted shrink-0" />
         </button>
@@ -144,11 +144,11 @@ export function TopBar(props: Props) {
           that way, and the page shown is scrolled into sight. */}
       {/* The arrows lie over the faded edges, not beside the row: beside it they changed its
           width as they came and went, and pushed the page shown back out of sight. */}
-      <div className="relative hidden md:flex min-w-0 ml-1">
+      <div className="relative hidden md:flex min-w-0 ml-0 lg:ml-1">
         <nav
           ref={pagesRef}
           onScroll={measurePages}
-          className="flex items-center gap-0.5 min-w-0 overflow-x-auto scrollbar-none [&>*]:shrink-0 whitespace-nowrap"
+          className="flex items-center gap-0 lg:gap-0.5 min-w-0 overflow-x-auto scrollbar-none [&>*]:shrink-0 whitespace-nowrap"
           style={pagesFade(more)}
           data-more={[more.left && 'left', more.right && 'right'].filter(Boolean).join(' ') || undefined}
           aria-label={t('board.pages')}
@@ -157,7 +157,7 @@ export function TopBar(props: Props) {
             <button
               key={page.id}
               data-page={page.id}
-              className={`h-8 px-3 rounded-lg text-[13px] transition-colors ${page.id === activePage ? 'bg-accent-soft text-accent font-medium' : 'text-muted hover:text-ink hover:bg-surface-hover'}`}
+              className={`h-11 min-w-11 px-2 rounded-lg text-[13px] transition-colors lg:h-8 lg:min-w-0 lg:px-3 ${page.id === activePage ? 'bg-accent-soft text-accent font-medium' : 'text-muted hover:text-ink hover:bg-surface-hover'}`}
               onClick={() => onPage(page.id)}
               aria-current={page.id === activePage ? 'page' : undefined}
             >
@@ -191,9 +191,9 @@ export function TopBar(props: Props) {
           ⚠️ What the field shows goes by its own width, not the screen's: with many pages it
           kept "Ctrl K" at a width of 40 points, and the key ran under the bell (#40). Narrow,
           it is a search button and nothing more. */}
-      <div className="@container flex-1 min-w-10 flex justify-center px-2">
+      <div className="@container flex-1 min-w-10 flex justify-center px-1 lg:px-2">
         <button
-          className="hidden sm:flex items-center justify-center @min-[8rem]:justify-start gap-2 h-8 w-full max-w-[420px] px-2.5 @min-[8rem]:px-3 rounded-lg border border-line bg-bg/40 text-muted text-[13px] hover:border-line-strong transition-colors overflow-hidden"
+          className="hidden sm:flex items-center justify-center @min-[8rem]:justify-start gap-2 h-11 lg:h-8 w-full max-w-[420px] px-2.5 @min-[8rem]:px-3 rounded-lg border border-line bg-bg/40 text-muted text-[13px] hover:border-line-strong transition-colors overflow-hidden"
           onClick={onSearch}
           aria-label={t('palette.title')}
         >
@@ -203,14 +203,14 @@ export function TopBar(props: Props) {
           <kbd className="hidden @min-[16rem]:inline shrink-0 num text-[10px] px-1.5 py-0.5 rounded border border-line text-faint">Ctrl K</kbd>
         </button>
       </div>
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-1 lg:gap-1.5">
         {onPreferences && (
-          <button className="btn btn-icon h-11 w-11 md:h-8 md:w-8" onClick={onPreferences} aria-label={t('ops.manage', { defaultValue: 'Pages and layout' })} title={t('ops.manage', { defaultValue: 'Pages and layout' })}>
+          <button className="btn btn-icon h-11 w-11 lg:h-8 lg:w-8" onClick={onPreferences} aria-label={t('ops.manage', { defaultValue: 'Pages and layout' })} title={t('ops.manage', { defaultValue: 'Pages and layout' })}>
             <SlidersHorizontal size={15} />
           </button>
         )}
         {canEdit && (
-          <button className="btn btn-icon" onClick={onEdit} aria-pressed={editing} aria-label={t('board.edit')} title={t('board.edit')}>
+          <button className="btn btn-icon h-11 w-11 lg:h-8 lg:w-8" onClick={onEdit} aria-pressed={editing} aria-label={t('board.edit')} title={t('board.edit')}>
             <Pencil size={15} />
           </button>
         )}

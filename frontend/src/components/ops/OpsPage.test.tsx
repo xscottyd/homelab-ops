@@ -70,4 +70,29 @@ describe('Ops Overview layouts', () => {
     expect(screen.getByText(/Add a topology or dependency card/)).toBeInTheDocument()
     expect(screen.getByTestId('card-9')).toHaveTextContent('no-data')
   })
+
+  it('uses a six-column tablet composition between the single phone stack and the twelve-column desktop grid', () => {
+    const { container } = render(<OpsPage {...PROPS} layout="signal" />)
+    const activity = container.querySelector('[data-ops-slot="activity"]') as HTMLElement
+    expect(activity.parentElement?.className).toContain('md:grid-cols-6')
+    expect(activity.parentElement?.className).toContain('xl:grid-cols-12')
+    expect(activity.className).toContain('md:col-span-4')
+    expect(activity.className).toContain('xl:col-span-7')
+  })
+
+  it('leaves a card switched off for the phone out of the phone overview, keeping it wide', () => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+    const hidden = { ...widget(9, 'value'), options: { ops_slot: 'systems', phone_hide: true } }
+    const wide = widget(10, 'value')
+    const props = { ...PROPS, widgets: [hidden, wide], data: {} }
+    const phone = render(<OpsPage {...props} layout="signal" />)
+    expect(phone.container.querySelector('[data-ops-widget="9"]')).toBeNull()
+    expect(phone.container.querySelector('[data-ops-widget="10"]')).not.toBeNull()
+    phone.unmount()
+
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+    const desktop = render(<OpsPage {...props} layout="signal" />)
+    expect(desktop.container.querySelector('[data-ops-widget="9"]')).not.toBeNull()
+    vi.unstubAllGlobals()
+  })
 })

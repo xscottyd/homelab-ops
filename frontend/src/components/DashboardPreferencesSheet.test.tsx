@@ -82,6 +82,20 @@ describe('DashboardPreferencesSheet', () => {
     expect(rows[2]).toHaveTextContent('Storage')
   })
 
+  it('reorders from the keyboard with 44px controls and keeps the drag handle for desktop only', async () => {
+    const user = userEvent.setup()
+    show()
+    const move = screen.getByRole('button', { name: 'Move Overview down' })
+    expect(move.className).toContain('h-11')
+    expect(move.className).toContain('w-11')
+    move.focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getAllByRole('listitem')[0]).toHaveTextContent('Compute')
+    const handle = screen.getAllByRole('listitem')[0].querySelector('svg.lucide-grip-vertical')?.parentElement
+    expect(handle?.className).toContain('hidden')
+    expect(handle?.className).toContain('lg:inline')
+  })
+
   it('shows a real save error and stays open', async () => {
     const user = userEvent.setup()
     const { onClose } = show()
