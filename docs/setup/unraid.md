@@ -91,12 +91,18 @@ The public endpoint is nginx HTTPS on port `8443` (configurable through
 `/etc/nginx/conf.d/homelab-ops.conf` listens on `8443 ssl` for IPv4 and IPv6,
 uses the certificate/key discovered from Unraid's live webGUI nginx config
 (`/etc/nginx/conf.d/*.conf`, such as `webgui.conf`, or `/etc/nginx/nginx.conf`;
-a bundled certificate with its private key uses the same path for both), and
-proxies only `location = /open-files.php` to `http://127.0.0.1:8099/open-files.php`
-with `limit_except GET { deny all; }`. Every other path returns 404. If no
-usable certificate pair is found, the plugin logs the reason to
-`/var/log/homelab-ops-open-files.log` and does not write a broken nginx config;
-the service remains unavailable until the certificate can be discovered.
+a bundled certificate with its private key uses the same path for both). When
+the webGUI carries no `ssl_certificate` directive (webGUI TLS switched off, as
+it is by default on an HTTP-only setup) the plugin falls back to Unraid's own
+certificate store under `/boot/config/ssl/certs`: the first
+`<host>_unraid_bundle.pem` (or other `*.pem`) that holds both a PEM
+certificate and a private key, else the `cert.pem` + `key.pem` pair. The
+generated block reuses that certificate; if Unraid has never generated one,
+log in to the webGUI once (or open Settings → Management Access) so the
+bundle exists. If no usable certificate pair is found, the plugin logs the
+reason to `/var/log/homelab-ops-open-files.log` and does not write a broken
+nginx config; the service remains unavailable until the certificate can be
+discovered.
 
 The endpoint accepts only `GET /open-files.php` and requires the header
 `X-Homelab-Ops-Token` to match the token file. It reads the token file on
@@ -182,15 +188,18 @@ the controls.
   resolves, then run `/etc/rc.d/rc.homelab-ops restart`.
 - **Nginx block missing / certificate not found**: status prints
   `unavailable (nginx config missing)`, `/etc/nginx/conf.d/homelab-ops.conf`
-  is absent, and the log says `no ssl_certificate directive found`,
+  is absent, and the log says `no ssl_certificate directive in nginx config
+  and no certificate bundle under /boot/config/ssl/certs`,
   `certificate file not readable`, `does not contain a PEM certificate`,
   `not a certificate key bundle` or `certificate key file not readable`. Check
   that Unraid's live webGUI nginx config (`/etc/nginx/conf.d/webgui.conf` or
   another `*.conf` in `/etc/nginx/conf.d/`, or `/etc/nginx/nginx.conf`) has
-  readable `ssl_certificate` / `ssl_certificate_key` paths, or that the
-  certificate is a bundle PEM containing its private key. Fix the webGUI
-  certificate configuration, then run `/etc/rc.d/rc.homelab-ops restart` to
-  regenerate the block and reload nginx.
+  readable `ssl_certificate` / `ssl_certificate_key` paths, or that
+  `/boot/config/ssl/certs` holds a `<host>_unraid_bundle.pem` (certificate and
+  private key in one PEM), or a `cert.pem` + `key.pem` pair. If no certificate
+  exists yet, open the Unraid webGUI once to let it generate its self-signed
+  bundle. Then run `/etc/rc.d/rc.homelab-ops restart` to regenerate the block
+  and reload nginx.
 - **HTTP 404 from nginx**: only `/open-files.php` is served; `/` and every
   other path are intentionally 404. If `/open-files.php` itself returns 404,
   the plugin may not be installed, `/etc/nginx/conf.d/homelab-ops.conf` may be

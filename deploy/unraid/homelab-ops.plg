@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "homelab-ops">
 <!ENTITY author "xscottyd">
-<!ENTITY version "2026.12.16">
+<!ENTITY version "2026.12.16.1">
 <!ENTITY launch "Settings/homelab-ops">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/xscottyd/homelab-ops/feat/homelab-ops/deploy/unraid/homelab-ops.plg">
 <!ENTITY project "https://github.com/xscottyd/homelab-ops">
@@ -10,6 +10,10 @@
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="tower" min="6.12.0" pluginURL="&pluginURL;" project="&project;" readme="&readme;">
 <CHANGES>
+### 2026.12.16.1
+- Certificate discovery falls back to Unraid's own bundle under `/boot/config/ssl/certs` (e.g. `HOST_unraid_bundle.pem`) when nginx carries no `ssl_certificate` directive (webGUI TLS switched off).
+- A failed service start is logged and no longer fails the plugin installation; PATH is set explicitly for the rc and install scripts.
+
 ### 2026.12.16
 - Initial release: read-only open-files endpoint behind an nginx TLS server block on port 8443, proxying only `/open-files.php` to the PHP built-in server on loopback `127.0.0.1:8099` (replaces the SSH forced-command helper).
 - Installs `/usr/local/emhttp/plugins/homelab-ops/open-files.php`, `/usr/local/emhttp/plugins/homelab-ops/router.php` and `/etc/rc.d/rc.homelab-ops`, and generates `/etc/nginx/conf.d/homelab-ops.conf` using Unraid's webGUI TLS certificate.
@@ -398,6 +402,8 @@ return true;
 </FILE>
 <FILE Name="/etc/rc.d/rc.homelab-ops" Mode="0755">
 <INLINE><![CDATA[#!/bin/sh
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+export PATH
 # Manage the homelab-ops open-files listener (PHP built-in server on loopback)
 # and its nginx TLS front end on /etc/nginx/conf.d/homelab-ops.conf.
 PLUGIN_DIR="/usr/local/emhttp/plugins/homelab-ops"
@@ -495,13 +501,33 @@ collect_cert_paths() {
             KEY_PATH="$key"
         fi
     done
+    if [ -n "$CERT_PATH" ]; then
+        return 0
+    fi
+    # Unraid keeps its webGUI certificate on the flash as
+    # /boot/config/ssl/certs/<host>_unraid_bundle.pem (certificate and private
+    # key in one PEM). The bundle exists even when webGUI TLS is switched off,
+    # so it is the fallback when nginx carries no ssl_certificate directive.
+    for bundle in /boot/config/ssl/certs/*_unraid_bundle.pem /boot/config/ssl/certs/*.pem; do
+        [ -r "$bundle" ] || continue
+        if grep -q 'BEGIN CERTIFICATE' "$bundle" 2>/dev/null \
+            && grep -q 'BEGIN .*PRIVATE KEY' "$bundle" 2>/dev/null; then
+            CERT_PATH="$bundle"
+            KEY_PATH="$bundle"
+            return 0
+        fi
+    done
+    if [ -r /boot/config/ssl/certs/cert.pem ] && [ -r /boot/config/ssl/certs/key.pem ]; then
+        CERT_PATH="/boot/config/ssl/certs/cert.pem"
+        KEY_PATH="/boot/config/ssl/certs/key.pem"
+    fi
     return 0
 }
 
 write_nginx_conf() {
     collect_cert_paths
     if [ -z "$CERT_PATH" ]; then
-        log_message "homelab-ops: no ssl_certificate directive found in /etc/nginx/conf.d/*.conf or /etc/nginx/nginx.conf; nginx config not written"
+        log_message "homelab-ops: no ssl_certificate directive in nginx config and no certificate bundle under /boot/config/ssl/certs; nginx config not written"
         return 1
     fi
     if [ ! -r "$CERT_PATH" ]; then
@@ -684,6 +710,8 @@ esac
 </FILE>
 <FILE Run="/bin/bash">
 <INLINE><![CDATA[#!/bin/bash
+PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+export PATH
 CONFIG_DIR="/boot/config/plugins/homelab-ops"
 TOKEN_FILE="$CONFIG_DIR/token"
 HTTPS_PORT_FILE="$CONFIG_DIR/https_port"
@@ -764,13 +792,33 @@ collect_cert_paths() {
             KEY_PATH="$key"
         fi
     done
+    if [ -n "$CERT_PATH" ]; then
+        return 0
+    fi
+    # Unraid keeps its webGUI certificate on the flash as
+    # /boot/config/ssl/certs/<host>_unraid_bundle.pem (certificate and private
+    # key in one PEM). The bundle exists even when webGUI TLS is switched off,
+    # so it is the fallback when nginx carries no ssl_certificate directive.
+    for bundle in /boot/config/ssl/certs/*_unraid_bundle.pem /boot/config/ssl/certs/*.pem; do
+        [ -r "$bundle" ] || continue
+        if grep -q 'BEGIN CERTIFICATE' "$bundle" 2>/dev/null \
+            && grep -q 'BEGIN .*PRIVATE KEY' "$bundle" 2>/dev/null; then
+            CERT_PATH="$bundle"
+            KEY_PATH="$bundle"
+            return 0
+        fi
+    done
+    if [ -r /boot/config/ssl/certs/cert.pem ] && [ -r /boot/config/ssl/certs/key.pem ]; then
+        CERT_PATH="/boot/config/ssl/certs/cert.pem"
+        KEY_PATH="/boot/config/ssl/certs/key.pem"
+    fi
     return 0
 }
 
 write_nginx_conf() {
     collect_cert_paths
     if [ -z "$CERT_PATH" ]; then
-        log_message "homelab-ops: no ssl_certificate directive found in /etc/nginx/conf.d/*.conf or /etc/nginx/nginx.conf; nginx config not written"
+        log_message "homelab-ops: no ssl_certificate directive in nginx config and no certificate bundle under /boot/config/ssl/certs; nginx config not written"
         return 1
     fi
     if [ ! -r "$CERT_PATH" ]; then
@@ -884,7 +932,8 @@ else
     log_message "homelab-ops: open-files service unavailable: nginx TLS config could not be prepared during plugin install"
 fi
 
-/etc/rc.d/rc.homelab-ops restart
+/etc/rc.d/rc.homelab-ops restart || log_message "homelab-ops: plugin installed; the open-files service is not running yet (see the log lines above)"
+exit 0
 ]]></INLINE>
 </FILE>
 <FILE Run="/bin/bash" Method="remove">
