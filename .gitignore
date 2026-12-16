@@ -28,8 +28,9 @@ tools/personal-data.local.txt
 .DS_Store
 Thumbs.db
 
-# Agent run logs (the plans themselves stay tracked)
-.hermes/runs/
+# Local-only planning notes, agent run logs and the progress record
+.hermes/
+/PROGRESS.md
 
 # Build output of tsc -b
 frontend/*.tsbuildinfo
