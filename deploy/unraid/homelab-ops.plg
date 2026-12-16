@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name "homelab-ops">
 <!ENTITY author "xscottyd">
-<!ENTITY version "2026.12.16.2">
+<!ENTITY version "2026.12.16.3">
 <!ENTITY launch "Settings/homelab-ops">
 <!ENTITY pluginURL "https://raw.githubusercontent.com/xscottyd/homelab-ops/feat/homelab-ops/deploy/unraid/homelab-ops.plg">
 <!ENTITY project "https://github.com/xscottyd/homelab-ops">
@@ -10,6 +10,9 @@
 ]>
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" icon="tower" min="6.12.0" pluginURL="&pluginURL;" project="&project;" readme="&readme;">
 <CHANGES>
+### 2026.12.16.3
+- The listener runs `php -n` (no php.ini): Unraid's php.ini auto-prepends Dynamix's `local_prepend.php`, which redeclared its CSRF helper and made every request fail with HTTP 500.
+
 ### 2026.12.16.2
 - The installed files carry SHA256 checksums, so re-installing the plugin replaces an older `rc.homelab-ops`, `open-files.php` and `router.php` on disk (the plugin manager otherwise keeps an existing file).
 
@@ -644,7 +647,7 @@ start_service() {
         log_message "homelab-ops: php binary not found; cannot start open-files listener"
         return 1
     }
-    nohup "$php_bin" -S "127.0.0.1:8099" -t "$PLUGIN_DIR" "$PLUGIN_DIR/router.php" >> "$LOGFILE" 2>&1 &
+    nohup "$php_bin" -n -d auto_prepend_file= -d auto_append_file= -d display_errors=0 -d log_errors=1 -S "127.0.0.1:8099" -t "$PLUGIN_DIR" "$PLUGIN_DIR/router.php" >> "$LOGFILE" 2>&1 &
     echo $! > "$PIDFILE"
     return 0
 }
@@ -712,7 +715,7 @@ case "${1:-}" in
         ;;
 esac
 ]]></INLINE>
-<SHA256>7b604172e61f83b811f3bb0ac878d6e61d920c7a77ab7a7485c805fdd9c8604e</SHA256>
+<SHA256>008aee699412bbe9770b7de913c9fa78cb929c74fd53119ee5f3facaa47adb07</SHA256>
 </FILE>
 <FILE Run="/bin/bash">
 <INLINE><![CDATA[#!/bin/bash

@@ -82,7 +82,9 @@ installs `deploy/unraid/homelab-ops.plg`:
 `/etc/rc.d/rc.homelab-ops` resolves `php` from `PATH` (then `/usr/bin/php` or
 `/usr/local/bin/php`) and starts the PHP built-in server as root on
 `127.0.0.1:8099` only — port `8099` is loopback-only and never exposed to the
-LAN. The PID file is `/var/run/homelab-ops-open-files.pid` and output is
+LAN. It is started with `php -n` so Unraid's `php.ini` (which auto-prepends
+Dynamix's `local_prepend.php`) is not loaded; with the stock ini the prepend
+redeclares its CSRF helper and every request fails with HTTP 500. The PID file is `/var/run/homelab-ops-open-files.pid` and output is
 appended to `/var/log/homelab-ops-open-files.log`.
 
 The public endpoint is nginx HTTPS on port `8443` (configurable through
